@@ -44,6 +44,7 @@ const Chain = (() => {
   const PROP = '(uint256,address,uint8,uint48,uint64,uint64,uint256,uint96,uint96,uint96,(bool,address,uint256,bool,uint8,uint256,uint256),(address,uint8,uint256)[])';
   const FULL = `((address,${META},${GOV},(uint256,uint256,uint256,uint256),((address,uint256)[]),${MEMBER}[],${PROP}[],(uint256,string)[]),(address,uint256,uint256,address,uint40,uint256,uint256,uint256,uint256,uint16,uint16,uint256)[],(address,address,uint128,uint64,uint256,uint256,uint256,uint256))`;
   const KEEPER_VIEWS = [['canClaim', 'bool'], ['canRemint', 'bool'], ['pendingFees', 'uint256'], ['untilNextPass', 'uint256'], ['remainingClaims', 'uint256'], ['remainingRemints', 'uint256'], ['stopped', 'bool']];
+  const POOL = ['uint112', 'uint112', 'uint32', 'uint256', 'uint256', 'uint256', 'uint256']; // reserves first, liquidity supply last
   const POOL_KEY = '(uint256,uint256,address,address,uint256)';
 
   /** Pass art is whatever the token returns. Only an inline SVG is ever handed to an <img>. */
@@ -99,6 +100,9 @@ const Chain = (() => {
       for (const t of tokens) calls.push([t.address, Eth.enc('balanceOf(address)', [A.dao])], [t.address, Eth.enc('balanceOf(address)', [A.vault])]);
       const dBaseT = calls.length;
       for (const t of tokens) calls.push([t.address, Eth.enc('decimals()')]);
+      /* The DAO's own liquidity in the pool, against the whole of it. */
+      const lpAt = calls.length;
+      calls.push([A.zamm, Eth.enc('balanceOf(address,uint256)', [A.dao, Dao.poolId(A.shares, POOL_FEE)])]);
       const r = await batch(calls);
       if (!r[2][0]) throw new Error('the DAO could not be read');
       const [full] = Eth.dec([FULL], r[2][1]);
@@ -145,7 +149,7 @@ const Chain = (() => {
         }),
         messages: b[7].filter(m => !Dao.decodeProposal(m[1])).map(m => ({ index: Number(m[0]), text: m[1], from: (o.authors || {})[Number(m[0])] || '' })),
         sale: { address: A.sale, paused: one(r[6], ['bool'], [false])[0], rate: RATE, passPrice: PASS_PRICE },
-        pool: { eth: pool[0], shares: pool[1], fee: POOL_FEE },
+        pool: { eth: pool[0], shares: pool[1], fee: POOL_FEE, lp: one(r[lpAt], ['uint256'], [0n])[0], lpSupply: one(r[7], POOL, [])[6] || 0n },
         vault: { address: A.vault, eth: one(r[4], ['uint256'], [0n])[0], lots, minis, missing },
         keeper,
         tokens: tokens.map((t, i) => Object.assign({}, t, { sym: i ? t.sym : b[1][1], dec: t.dec < 0 ? Math.min(Number(one(r[dBaseT + i], ['uint8'], [0n])[0]), 36) : t.dec, dao: one(r[tBase + i * 2], ['uint256'], [0n])[0], vault: one(r[tBase + i * 2 + 1], ['uint256'], [0n])[0] })),

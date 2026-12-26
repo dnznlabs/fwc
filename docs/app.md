@@ -43,7 +43,7 @@ The header holds the mark, the navigation, the theme button (light, dark, or the
 
 `Chain.createRpcChain().read()` builds the whole state of the page in two calls to Multicall3's `aggregate3`, each a single `eth_call`:
 
-1. The block and its time, the DAO with its members, proposals and chat (one call to the DAO helper), the DAO's config, the vault's and the DAO's ETH, the sale's `paused`, the pool's reserves, the ETH price from Chainlink, the keeper's seven views, the vault's `balanceOf` in each collection, and `ownerOf` for each token id the page knows of (see What the vault holds).
+1. The block and its time, the DAO with its members, proposals and chat (one call to the DAO helper), the DAO's config, the vault's and the DAO's ETH, the sale's `paused`, the pool's reserves and the DAO's liquidity in it, the ETH price from Chainlink, the keeper's seven views, the vault's `balanceOf` in each collection, and `ownerOf` for each token id the page knows of (see What the vault holds).
 2. For what the first call found: each held pass's refundable ETH, pending and claimed fees and `tokenURI`; each MiniChain token's `tokenURI`; each member's name and delegate.
 
 A connected account adds one more batched call for its ETH, shares, votes, allowance and delegate, and one for what it may cast on each open proposal (see Who may vote).
@@ -74,11 +74,11 @@ Under the header's rule, right-aligned and quiet, the page says "as of block N" 
 
 ### ETH held
 
-"ETH held" on the About page is the vault's ETH plus the treasury's, and the figure per million shares follows from it. ETH that an S02 pass could refund and fees not yet claimed are not held: they are listed with the S02 collection and counted nowhere else. Pieces are not priced.
+"ETH held" on the About page is the vault's ETH plus the treasury's, and the figure per million shares follows from it. ETH that an S02 pass could refund and fees not yet claimed are not held: they are listed with the S02 collection and counted nowhere else. Pieces are not priced. The DAO's liquidity in the pool is not counted either.
 
 ### What the DAO owns
 
-The Assets page (`#/assets`; `#/vault` still opens it) lists what the DAO owns by kind: funds, collections, contracts. Funds are by token, in the treasury (the DAO contract itself) and in the vault. No contract lists the tokens an address holds, so `read()` asks `balanceOf` for the DAO's share token and for each entry of `Chain.TOKENS`, and the page shows the ones with a balance. A token the DAO comes to hold is a line in that table.
+The Assets page (`#/assets`; `#/vault` still opens it) lists what the DAO owns by kind: funds, collections, contracts. Funds are by token, in the treasury (the DAO contract itself) and in the vault. No contract lists the tokens an address holds, so `read()` asks `balanceOf` for the DAO's share token and for each entry of `Chain.TOKENS`, and the page shows the ones with a balance. A token the DAO comes to hold is a line in that table. Under it is the DAO's liquidity in FWC's pool, as the ETH and shares it would come back as (`Dao.poolStake`): it takes a proposal to withdraw, so it is in no total.
 
 ### What the vault holds
 
@@ -117,7 +117,7 @@ A chat message that is not a well-formed call is skipped. A member's name is sho
 
 ## Amounts
 
-A typed amount is digits with at most one point. A comma is refused, not dropped: where it is the decimal mark, `0,5` would be read as 5. A buy through the pool fails below 3% under its quote, and never below what the sale would mint for the same ETH. A sale into the pool fails below 3% under its quote. Ragequit claims ETH and every token the page has found that the DAO holds, in the ascending address order the DAO requires, and shows what the typed shares pay of each before it is sent, each token with a box: an unticked one is left out of the call and stays with the DAO. A token the page has not found is claimed when its address is typed into "Another token"; otherwise the DAO keeps the member's cut of it.
+A typed amount is digits with at most one point. A comma is refused, not dropped: where it is the decimal mark, `0,5` would be read as 5. A buy takes whichever of the sale and the pool gives more shares ("Most shares", the default), or the sale alone ("Fund the vault"): only the sale's ETH reaches the vault, and the quote says where the ETH goes. While the sale is paused, "Fund the vault" is refused and never falls back to the pool. A buy through the pool fails below 3% under its quote, and never below what the sale would mint for the same ETH. A sale into the pool fails below 3% under its quote. Ragequit claims ETH and every token the page has found that the DAO holds, in the ascending address order the DAO requires, and shows what the typed shares pay of each before it is sent, each token with a box: an unticked one is left out of the call and stays with the DAO. A token the page has not found is claimed when its address is typed into "Another token"; otherwise the DAO keeps the member's cut of it.
 
 No contract lists what an address holds, so tokens are found from logs: every `Transfer` to the DAO or the vault, from any contract (`Dao.paidFilter`). `history.js` carries the tokens found up to its block, the page searches the blocks since on each visit, and what it finds is kept in `localStorage`. Each found token is asked for its balance and its decimals. `Chain.TOKENS` only names the common ones; any other is shown by its address, never by the symbol it gives itself. Most public endpoints refuse a log filter that names no contract; a connected wallet's endpoint usually answers it. When none does, Funds and the Ragequit tab name the blocks that were not searched. A ragequit that would pay nothing is refused.
 

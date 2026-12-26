@@ -215,17 +215,19 @@ const Dao = (() => {
 
   /* ---- buying and selling ---------------------------------------------------------------------
      Shares come from two places: the sale mints them at a fixed rate and sends the ETH to the vault,
-     and the pool trades the ones already out. A buy takes whichever hands over more. */
+     and the pool trades the ones already out. A buy takes whichever hands over more, unless the buyer
+     asks for the ETH to reach the vault, which only the sale does. */
   function poolOut(amountIn, rIn, rOut, feeBps) {
     if (amountIn <= 0n || rIn <= 0n || rOut <= 0n) return 0n;
     const net = amountIn * (10000n - BigInt(feeBps));
     return net * rOut / (rIn * 10000n + net);
   }
   const mintOut = (ethWei, rate) => ethWei * rate;
-  function bestBuy(ethWei, s) {
+  function bestBuy(ethWei, s, toVault) {
     const mint = s.sale.paused ? 0n : mintOut(ethWei, s.sale.rate);
     const pool = poolOut(ethWei, s.pool.eth, s.pool.shares, s.pool.fee);
-    return { route: mint >= pool ? 'mint' : 'pool', out: mint >= pool ? mint : pool, mint, pool };
+    const route = toVault || mint >= pool ? 'mint' : 'pool';
+    return { route, out: route === 'mint' ? mint : pool, mint, pool };
   }
   const sellOut = (shares, s) => poolOut(shares, s.pool.shares, s.pool.eth, s.pool.fee);
   const floorBy = (v, slipBps) => v * (10000n - BigInt(slipBps)) / 10000n;
@@ -236,6 +238,12 @@ const Dao = (() => {
     if (amountIn <= 0n || out <= 0n) return 0;
     const spot = amountIn * rOut / rIn;
     return spot === 0n ? 0 : Number((spot - out) * 10000n / spot) / 100;
+  }
+  /** What the DAO's liquidity would come back as if it were withdrawn now: `{ eth, shares, bps }`,
+      `bps` its part of the pool. It takes a proposal, so it is not counted as held. */
+  function poolStake(s) {
+    const { lp = 0n, lpSupply = 0n } = s.pool, cut = x => lpSupply > 0n ? x * lp / lpSupply : 0n;
+    return { eth: cut(s.pool.eth), shares: cut(s.pool.shares), bps: Number(cut(10000n)) };
   }
   /** The pool id ZAMM keys its reserves by, for the ETH / shares pair. */
   function poolId(shares, fee) {
@@ -380,7 +388,7 @@ const Dao = (() => {
   return {
     ZERO, E18, STATES, SUPPORT, parseUnits, fmtUnits, fmtEth, fmtShares, pct, fmtUsd, short, word, ago, span,
     decodeProposal, encodeProposal, proposalId, proposalIndex, plain, tally, nextStep, bucket, explain, TEMPLATES, quit, isAddr, paidFilter, paid, once,
-    poolOut, mintOut, bestBuy, sellOut, floorBy, poolFloor, impact, poolId, progress, totals, mintPrice, poolPrice, errText,
+    poolOut, mintOut, bestBuy, sellOut, floorBy, poolFloor, impact, poolStake, poolId, progress, totals, mintPrice, poolPrice, errText,
     TOPICS, logFilters, events, known,
   };
 })();

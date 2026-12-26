@@ -120,7 +120,7 @@ const App = (() => {
     return { pass: join(k.pass, f.pass), mini: join(k.mini, f.mini) };
   }
   /* What the visitor has typed or chosen, kept across redraws. */
-  const UI = { tab: 'buy', pay: '', sell: '', quit: '', tok: '', extra: null, skip: {}, filter: 'all', open: {}, confirm: '', chat: '', form: false, pd: '', tpl: 'custom', f0: '', f1: '', f2: '', goal: '1', del: '', rpc: null };
+  const UI = { tab: 'buy', into: 'most', pay: '', sell: '', quit: '', tok: '', extra: null, skip: {}, filter: 'all', open: {}, confirm: '', chat: '', form: false, pd: '', tpl: 'custom', f0: '', f1: '', f2: '', goal: '1', del: '', rpc: null };
 
   /* ---- small pieces --------------------------------------------------------------------------- */
   const eth = (wei, dp) => M.fmtEth(wei, dp) + ' Ξ';
@@ -258,11 +258,12 @@ ${key === 's02' ? s02Keeper() : ''}<section class="band"><dl class="rows">${row(
   }
 
   function quoteBuy() {
-    const v = M.parseUnits(UI.pay);
-    if (!v) return { html: `<p class="fwc-field-note">1 Ξ = ${esc(M.fmtShares(S.sale.rate * M.E18))} shares at the sale. The pool is used when it pays more.</p>`, ok: false };
-    const q = M.bestBuy(v, S), other = q.route === 'mint' ? q.pool : q.mint;
+    const v = M.parseUnits(UI.pay), toVault = UI.into === 'vault', red = '<p class="fwc-field-note" style="color:var(--danger)">';
+    if (toVault && S.sale.paused) return { ok: false, why: 'Failed: the sale is paused, so a buy cannot fund the vault.', html: red + 'The sale is paused, so a buy cannot fund the vault now.</p>' };
+    if (!v) return { html: `<p class="fwc-field-note">1 Ξ = ${esc(M.fmtShares(S.sale.rate * M.E18))} shares at the sale. ${toVault ? 'The ETH goes to the vault.' : 'The pool is used when it pays more.'}</p>`, ok: false };
+    const q = M.bestBuy(v, S, toVault), other = q.route === 'mint' ? q.pool : q.mint;
     const short = ME && ME.eth < v;
-    return { ok: !short && q.out > 0n, q, v, html: `<div class="quote"><p>You receive <b>${esc(M.fmtUnits(q.out, 18, 0))}</b> shares from the ${q.route === 'mint' ? 'sale' : 'pool'}.</p><p class="fwc-field-note">${esc(M.pct(q.out, S.supply + (q.route === 'mint' ? q.out : 0n), 2))}% of all shares.${other > 0n ? ' The ' + (q.route === 'mint' ? 'pool' : 'sale') + ' would give ' + esc(M.fmtUnits(other, 18, 0)) + '.' : ''}</p>${short ? '<p class="fwc-field-note" style="color:var(--danger)">This wallet holds ' + esc(eth(ME.eth)) + '.</p>' : ''}</div>` };
+    return { ok: !short && q.out > 0n, q, v, html: `<div class="quote"><p>You receive <b>${esc(M.fmtUnits(q.out, 18, 0))}</b> shares from the ${q.route === 'mint' ? 'sale' : 'pool'}.</p><p>${q.route === 'mint' ? 'Your ETH goes to the vault, to acquire pieces.' : 'Your ETH goes into the pool, not to the vault.'}</p><p class="fwc-field-note">${esc(M.pct(q.out, S.supply + (q.route === 'mint' ? q.out : 0n), 2))}% of all shares.${other > 0n ? ' The ' + (q.route === 'mint' ? 'pool' : 'sale') + ' would give ' + esc(M.fmtUnits(other, 18, 0)) + '.' : ''}</p>${short ? '<p class="fwc-field-note" style="color:var(--danger)">This wallet holds ' + esc(eth(ME.eth)) + '.</p>' : ''}</div>` };
   }
   function quoteSell() {
     const v = M.parseUnits(UI.sell);
@@ -288,7 +289,7 @@ ${key === 's02' ? s02Keeper() : ''}<section class="band"><dl class="rows">${row(
   function tradeBody() {
     if (UI.tab === 'buy') {
       const q = quoteBuy();
-      return `${field('pay', 'You pay', 'Ξ', UI.pay, '0.25')}<div class="fwc-chips">${['0.05', '0.1', '0.25', '1'].map(v => `<button class="fwc-chip" data-act="fill" data-k="pay" data-v="${esc(v)}">${esc(v)}</button>`).join('')}</div><div id="q">${q.html}</div><p class="fwc-field-note">Shares make you a member with a vote. They are not a deposit: ETH paid to the sale goes to the vault to acquire pieces. There is no immediate exit. Shares can be sold to the pool for what it will pay, and anything more takes a vote. <a class="fwc-link" href="#/about">How funds leave</a></p><button class="fwc-btn fwc-btn-dot fwc-btn-lg" data-act="buy">${ME ? 'Purchase shares' : 'Connect to buy'}</button>`;
+      return `${field('pay', 'You pay', 'Ξ', UI.pay, '0.25')}<div class="fwc-chips">${['0.05', '0.1', '0.25', '1'].map(v => `<button class="fwc-chip" data-act="fill" data-k="pay" data-v="${esc(v)}">${esc(v)}</button>`).join('')}</div><div class="fwc-chips" role="group" aria-label="Where the ETH goes">${[['most', 'Most shares'], ['vault', 'Fund the vault']].map(([k, l]) => `<button class="fwc-chip" data-act="into" data-k="${esc(k)}" aria-pressed="${UI.into === k}">${esc(l)}</button>`).join('')}</div><div id="q">${q.html}</div><p class="fwc-field-note">Shares make you a member with a vote. They are not a deposit: ETH paid to the sale goes to the vault to acquire pieces. There is no immediate exit. Shares can be sold to the pool for what it will pay, and anything more takes a vote. <a class="fwc-link" href="#/about">How funds leave</a></p><button class="fwc-btn fwc-btn-dot fwc-btn-lg" data-act="buy">${ME ? 'Purchase shares' : 'Connect to buy'}</button>`;
     }
     if (UI.tab === 'sell') {
       const q = quoteSell();
@@ -347,10 +348,10 @@ ${membersBand()}`;
     const s = S, t = M.totals(s), k = s.keeper, list = cols(), lots = held().reduce((n, c) => n + c.lots.length, 0);
     const amt = (v, dec) => esc(M.fmtUnits(v, dec, 4));
     const fund = (name, sym, dec, d, v, link) => `<tr><td>${esc(name)}${link || ''}</td><td class="n">${amt(v, dec)} ${esc(sym)}</td><td class="n${d ? '' : ' fwc-muted'}">${amt(d, dec)}</td><td class="n">${amt(d + v, dec)}</td></tr>`;
-    const toks = (s.tokens || []).filter(x => x.dao + x.vault > 0n);
+    const toks = (s.tokens || []).filter(x => x.dao + x.vault > 0n), lp = M.poolStake(s);
     return `<div class="page-head"><span class="fwc-label">${esc(lots)} pieces · ${esc(eth(s.vault.eth + s.daoEth))}</span><h1 class="d-lg">Assets</h1></div>
 <section class="band" style="border-top:0;padding-top:0"><div class="stats">${stat('ETH held', M.fmtEth(s.vault.eth + s.daoEth), 'Ξ', s.ethUsd ? esc(M.fmtUsd(s.vault.eth + s.daoEth, s.ethUsd)) : '')}${stat('Pieces', String(lots), '', list.length + ' collections')}${stat('Tokens', String(1 + toks.length), '', 'With a balance')}</div></section>
-<section class="band"><header><h2 class="d-md">Funds</h2></header><table><thead><tr><th>Token</th><th class="n">Vault</th><th class="n">DAO treasury</th><th class="n">Total</th></tr></thead><tbody>${fund('Ether', 'Ξ', 18, s.daoEth, s.vault.eth)}${toks.map(x => fund(x.name, x.sym, x.dec, x.dao, x.vault, ' ' + addr('token', x.address))).join('')}</tbody></table><p class="fwc-field-note" style="margin-top:var(--space-4)">The vault holds the funds. The treasury is the DAO contract itself, which funds pass through on their way to the vault; anything still there is counted here. Tokens are found from the transfers that paid either, and listed while either holds some. One the page does not know by name is shown by its address.${esc(tokGap())}</p></section>
+<section class="band"><header><h2 class="d-md">Funds</h2></header><table><thead><tr><th>Token</th><th class="n">Vault</th><th class="n">DAO treasury</th><th class="n">Total</th></tr></thead><tbody>${fund('Ether', 'Ξ', 18, s.daoEth, s.vault.eth)}${toks.map(x => fund(x.name, x.sym, x.dec, x.dao, x.vault, ' ' + addr('token', x.address))).join('')}</tbody></table><p class="fwc-field-note" style="margin-top:var(--space-4)">The vault holds the funds. The treasury is the DAO contract itself, which funds pass through on their way to the vault; anything still there is counted here. Tokens are found from the transfers that paid either, and listed while either holds some. One the page does not know by name is shown by its address.${esc(tokGap())}</p>${lp.eth > 0n ? `<dl class="rows" style="margin-top:var(--space-6)">${row('DAO liquidity in the pool', esc(eth(lp.eth)) + ' + ' + esc(M.fmtShares(lp.shares)) + ' shares')}${row('Part of the pool', esc((lp.bps / 100).toFixed(1)) + '%')}</dl><p class="fwc-field-note" style="margin-top:var(--space-4)">Not counted in ETH held. It moves with every trade, and the DAO can spend it only after a proposal withdraws it.</p>` : ''}</section>
 <section class="band"><header><h2 class="d-md">Buying power</h2></header><div class="two"><div>${field('goal', 'Price of the next piece', 'Ξ', UI.goal, '1')}</div><div id="bp">${power()}</div></div></section>
 <section class="band"><header><h2 class="d-md">Collections</h2></header><table><thead><tr><th>Collection</th><th class="hide-sm">Contract</th><th class="n">Pieces</th></tr></thead><tbody>${list.map(c => `<tr><td><a class="fwc-link" href="#/c/${esc(c.key)}">${esc(c.name)}</a></td><td class="hide-sm">${addr('address', c.address)}</td><td class="n">${c.lots.length}</td></tr>`).join('')}</tbody></table></section>
 ${list.map(c => ONLY[c.key] ? ONLY[c.key](c) : '').join('')}
@@ -661,11 +662,12 @@ ${list.map(c => ONLY[c.key] ? ONLY[c.key](c) : '').join('')}
     open(d) { UI.open[d.id] = !UI.open[d.id]; draw(); },
     confirm(d) { UI.confirm = d.id; draw(); },
     form() { UI.form = !UI.form; draw(); },
+    into(d) { UI.into = d.k; draw(); },
     fill(d) { UI[d.k] = d.v; draw(); },
     buy() {
       const q = quoteBuy();
-      if (ME && !q.ok) return say(M.parseUnits(UI.pay) ? 'Failed: this wallet cannot cover that amount.' : 'Enter an amount of ETH first.');
-      run(() => chain.buy({ eth: q.v, route: q.q.route, minOut: q.q.route === 'pool' ? M.poolFloor(q.q) : 0n }), ME && q.ok ? 'Done. You bought about ' + M.fmtUnits(q.q.out, 18, 0) + ' shares.' : '').then(ok => { if (ok) { UI.pay = ''; draw(); } });
+      if (ME && !q.ok) return say(q.why ? q.why : M.parseUnits(UI.pay) ? 'Failed: this wallet cannot cover that amount.' : 'Enter an amount of ETH first.');
+      run(() => chain.buy({ eth: q.v, route: q.q.route, minOut: q.q.route === 'pool' ? M.poolFloor(q.q) : 0n }), ME && q.ok ? 'Done. You bought about ' + M.fmtUnits(q.q.out, 18, 0) + ' shares. The ETH went to the ' + (q.q.route === 'mint' ? 'vault.' : 'pool.') : '').then(ok => { if (ok) { UI.pay = ''; draw(); } });
     },
     sell() {
       const q = quoteSell();

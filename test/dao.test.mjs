@@ -26,7 +26,7 @@ const name = a => ({ [A.dao.toLowerCase()]: 'DAO', [A.vault.toLowerCase()]: 'Vau
 
 const COVERED = ['ago', 'bestBuy', 'bucket', 'decodeProposal', 'encodeProposal', 'errText', 'events', 'explain', 'floorBy', 'fmtEth',
   'fmtShares', 'fmtUnits', 'fmtUsd', 'impact', 'isAddr', 'known', 'logFilters', 'mintOut', 'mintPrice', 'nextStep', 'once', 'paid', 'paidFilter', 'parseUnits', 'pct', 'plain', 'poolFloor', 'poolId',
-  'poolOut', 'poolPrice', 'progress', 'proposalId', 'proposalIndex', 'quit', 'sellOut', 'short', 'span', 'tally', 'totals', 'word'];
+  'poolOut', 'poolPrice', 'poolStake', 'progress', 'proposalId', 'proposalIndex', 'quit', 'sellOut', 'short', 'span', 'tally', 'totals', 'word'];
 
 test('every function dao.js exports is covered here, and every declared function is reachable', () => {
   const exported = Object.keys(Dao).filter(k => typeof Dao[k] === 'function').sort();
@@ -292,6 +292,20 @@ test('a buy takes whichever of the sale and the pool hands over more', () => {
   assert.deepEqual([paused.route, paused.mint], ['pool', 0n]);
   /* A tie goes to the sale, which sends the ETH to the vault. */
   assert.equal(Dao.bestBuy(0n, STATE).route, 'mint');
+});
+test('a buy that asks to fund the vault takes the sale, even where the pool pays more', () => {
+  const v = E18 / 1000n, q = Dao.bestBuy(v, STATE, true);
+  assert.equal(Dao.bestBuy(v, STATE).route, 'pool');
+  assert.deepEqual([q.route, q.out], ['mint', q.mint]);
+  assert.ok(q.pool > q.out);
+  /* Never the pool in its place: a paused sale leaves nothing to buy. */
+  const paused = Dao.bestBuy(v, { ...STATE, sale: { ...STATE.sale, paused: true } }, true);
+  assert.deepEqual([paused.route, paused.out], ['mint', 0n]);
+});
+test('poolStake is the DAO\'s part of both reserves', () => {
+  assert.deepEqual(Dao.poolStake({ pool: { eth: 200n, shares: 4000n, lp: 3n, lpSupply: 4n } }), { eth: 150n, shares: 3000n, bps: 7500 });
+  assert.deepEqual(Dao.poolStake({ pool: { eth: 200n, shares: 4000n, lp: 0n, lpSupply: 0n } }), { eth: 0n, shares: 0n, bps: 0 });
+  assert.deepEqual(Dao.poolStake(STATE), { eth: 0n, shares: 0n, bps: 0 });
 });
 test('sellOut, floorBy and impact price a sale into the pool', () => {
   const shares = 1000n * E18, out = Dao.sellOut(shares, STATE);
