@@ -206,11 +206,9 @@ const Dao = (() => {
   function quitFacts(v, s) {
     const n = s.vault.lots.length + s.vault.minis.length, stake = poolStake(s), sale = v ? sellOut(v, s) : 0n;
     return [
-      'My shares are burned for good, and their votes with them. Nobody can undo it. To be a member again I would have to get new shares.',
-      'I receive only my part of what the DAO treasury holds: its ETH, now ' + fmtEth(s.daoEth) + ' Ξ, and the tokens ticked above. If the treasury is empty, I receive nothing.',
-      'I do NOT receive any part of the vault: not its ' + fmtEth(s.vault.eth) + ' Ξ, and none of its ' + n + ' pieces.' + (stake.eth > 0n ? ' Nor any part of the DAO\'s liquidity in the pool.' : ''),
-      'What I leave behind belongs to the members who stay. I have no claim on it later, even if the vault is swept or its pieces are sold.',
-      'This is not a sale. Selling to the pool is a separate way out' + (sale > 0n ? ', and would pay about ' + fmtEth(sale, 6) + ' Ξ for these shares now.' : '.'),
+      'My shares and their votes are burned for good. Nobody can undo it.',
+      'I receive only my part of the DAO treasury: its ETH, now ' + fmtEth(s.daoEth) + ' Ξ, and the tokens ticked above.',
+      'I receive NOTHING from the vault, now or later: not its ' + fmtEth(s.vault.eth) + ' Ξ, and none of its ' + n + ' pieces.' + (stake.eth > 0n ? ' Nor from the DAO\'s liquidity in the pool.' : '') + (sale > 0n ? ' Selling these shares to the pool instead would pay about ' + fmtEth(sale, 6) + ' Ξ.' : ''),
     ];
   }
   const TEMPLATES = [

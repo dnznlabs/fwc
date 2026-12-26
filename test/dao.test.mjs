@@ -453,15 +453,15 @@ test('known lists the ids history says the vault received, once each and in orde
 test('the statements before a ragequit say what is burned, what is paid and what is not', () => {
   const s = { ...STATE, daoEth: E18 / 2n, vault: { eth: 2n * E18, lots: [1, 2], minis: [3] } };
   const f = Dao.quitFacts(1000n * E18, s);
-  assert.equal(f.length, 5);
+  assert.equal(f.length, 3);
   assert.match(f[0], /burned for good/);
   assert.ok(f[1].includes('now ' + Dao.fmtEth(s.daoEth) + ' Ξ'));
-  assert.ok(f[2].includes('NOT') && f[2].includes(Dao.fmtEth(s.vault.eth) + ' Ξ') && f[2].includes('3 pieces') && !f[2].includes('pool'));
-  assert.ok(f[4].includes(Dao.fmtEth(Dao.sellOut(1000n * E18, s), 6) + ' Ξ'));
+  assert.ok(f[2].includes('NOTHING') && f[2].includes(Dao.fmtEth(s.vault.eth) + ' Ξ') && f[2].includes('3 pieces') && !f[2].includes('liquidity'));
+  assert.ok(f[2].includes('about ' + Dao.fmtEth(Dao.sellOut(1000n * E18, s), 6) + ' Ξ'));
   /* With liquidity of the DAO's own that is named too, and with no amount typed there is no figure. */
   const lp = Dao.quitFacts(null, { ...s, pool: { ...POOL, lp: 1n, lpSupply: 2n } });
   assert.match(lp[2], /liquidity in the pool/);
-  assert.match(lp[4], /way out\.$/);
+  assert.doesNotMatch(lp[2], /Selling/);
 });
 test('a ragequit claims ETH and every token the DAO holds, in the order the DAO insists on', () => {
   const ZERO = '0x0000000000000000000000000000000000000000';

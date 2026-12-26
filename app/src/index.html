@@ -297,7 +297,11 @@ ${key === 's02' ? s02Keeper() : ''}<section class="band"><dl class="rows">${row(
   function quitGate() {
     const ok = quitReady(), facts = M.quitFacts(M.parseUnits(UI.quit), S);
     if (!ok) ACK = 0;
-    return `<p class="fwc-field-note">Confirm each statement in turn, then hold the button for three seconds.</p>${facts.map((t, i) => `<label class="ack"><input type="checkbox" data-act="ack" data-i="${esc(i)}"${ACK > i ? ' checked' : ''}${ok && ACK >= i ? '' : ' disabled'}><span>${esc(t)}</span></label>`).join('')}${ME ? `<button class="fwc-btn fwc-btn-lg hold" data-hold="ragequit"${ok && ACK >= facts.length ? '' : ' disabled'}><span>Hold to ragequit</span></button>` : '<button class="fwc-btn fwc-btn-lg" data-act="menu" data-menu="who-menu">Connect to ragequit</button>'}`;
+    /* Why the boxes are shut, the reason no amount can change first. */
+    const why = !S.gov.ragequittable ? 'The DAO has turned ragequit off.'
+      : !quitOf(S.supply).pays.some(p => p[1] > 0n) ? 'Ragequit is locked: the DAO treasury is empty, so it would burn your shares and pay nothing. It opens when the treasury holds funds, which takes a proposal to move them from the vault.'
+      : ok ? 'Confirm each statement in turn, then hold the button for three seconds.' : ME ? 'Enter an amount that would pay something to unlock the statements.' : 'Connect a wallet and enter an amount to unlock the statements.';
+    return `<p class="fwc-field-note">${esc(why)}</p>${facts.map((t, i) => `<label class="ack"><input type="checkbox" data-act="ack" data-i="${esc(i)}"${ACK > i ? ' checked' : ''}${ok && ACK >= i ? '' : ' disabled'}><span>${esc(t)}</span></label>`).join('')}${ME ? `<button class="fwc-btn fwc-btn-lg hold" data-hold="ragequit"${ok && ACK >= facts.length ? '' : ' disabled'}><span>Hold to ragequit</span></button>` : '<button class="fwc-btn fwc-btn-lg" data-act="menu" data-menu="who-menu">Connect to ragequit</button>'}`;
   }
   function requit() { ACK = 0; drop(); if ($('qq')) { $('qq').innerHTML = quoteQuit(); $('qg').innerHTML = quitGate(); } }
   /* An act that cannot be undone fires after HOLD_MS of the pointer, or Enter or Space, held down.
