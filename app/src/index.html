@@ -286,6 +286,31 @@ ${key === 's02' ? s02Keeper() : ''}<section class="band"><dl class="rows">${row(
     const pick = p => `<label class="fwc-field-note" style="display:block"><input type="checkbox" data-act="qtok" data-k="${esc(quitKey(p[0]))}"${p[0] ? '' : ' disabled'}${UI.skip[quitKey(p[0])] ? '' : ' checked'}> ${esc(p[0] ? M.fmtUnits(p[1], p[0].dec, 6) + ' ' + (p[0].sym || M.short(p[0].address)) : eth(p[1], 6))}</label>`;
     return none + '<p class="fwc-field-note">You receive about this. An unticked token stays with the DAO.</p>' + quitOf(v).pays.filter(p => !p[0] || p[1] > 0n).map(pick).join('') + (quitOf(v, 1).pays.some(p => p[1] > 0n) ? '<p class="fwc-field-note">This cannot be undone.</p>' : bad + 'This would burn the shares and pay nothing.</p>');
   }
+  /* A ragequit is confirmed one statement at a time: each box opens the next, the last opens the
+     button, and the button is held. ACK is how many are ticked, so a redraw keeps them; a change to
+     what would be burned or claimed clears them. */
+  let ACK = 0;
+  const quitReady = () => {
+    const v = M.parseUnits(UI.quit);
+    return !!(v && ME && v <= ME.shares && S.gov.ragequittable && !(UI.tok.trim() && !UI.extra) && quitOf(v, 1).pays.some(p => p[1] > 0n));
+  };
+  function quitGate() {
+    const ok = quitReady(), facts = M.quitFacts(M.parseUnits(UI.quit), S);
+    if (!ok) ACK = 0;
+    return `<p class="fwc-field-note">Confirm each statement in turn, then hold the button for three seconds.</p>${facts.map((t, i) => `<label class="ack"><input type="checkbox" data-act="ack" data-i="${esc(i)}"${ACK > i ? ' checked' : ''}${ok && ACK >= i ? '' : ' disabled'}><span>${esc(t)}</span></label>`).join('')}${ME ? `<button class="fwc-btn fwc-btn-lg hold" data-hold="ragequit"${ok && ACK >= facts.length ? '' : ' disabled'}><span>Hold to ragequit</span></button>` : '<button class="fwc-btn fwc-btn-lg" data-act="menu" data-menu="who-menu">Connect to ragequit</button>'}`;
+  }
+  function requit() { ACK = 0; drop(); if ($('qq')) { $('qq').innerHTML = quoteQuit(); $('qg').innerHTML = quitGate(); } }
+  /* An act that cannot be undone fires after HOLD_MS of the pointer, or Enter or Space, held down.
+     Letting go cancels it, and so does a redraw. theme.css draws the fill over the same three seconds. */
+  const HOLD_MS = 3000;
+  let HELD = null;
+  function drop() { if (!HELD) return; clearTimeout(HELD.t); HELD.b.classList.remove('on'); HELD = null; }
+  function hold(b) {
+    if (HELD || BUSY || b.disabled) return;
+    b.classList.add('on');
+    b.onpointerup = b.onpointerleave = b.onpointercancel = b.onblur = drop;
+    HELD = { b, t: setTimeout(() => { drop(); ACT[b.dataset.hold](); }, HOLD_MS) };
+  }
   function tradeBody() {
     if (UI.tab === 'buy') {
       const q = quoteBuy();
@@ -296,7 +321,7 @@ ${key === 's02' ? s02Keeper() : ''}<section class="band"><dl class="rows">${row(
       return `${field('sell', 'You sell', 'SHARES', UI.sell, '10000')}${ME ? `<div class="fwc-chips">${[25, 50, 100].map(v => `<button class="fwc-chip" data-act="fill" data-k="sell" data-v="${esc(M.fmtUnits(ME.shares * BigInt(v) / 100n, 18, 4).replace(/,/g, ''))}">${esc(v)}%</button>`).join('')}</div>` : ''}<div id="q">${q.html}</div><button class="fwc-btn fwc-btn-primary fwc-btn-lg" data-act="sell">${ME ? 'Sell shares' : 'Connect to sell'}</button>`;
     }
     const held = M.quit(1n, 1n, 0n, S.tokens || [], A).pays.slice(1);
-    return `<p>Burns shares for a pro-rata cut of what the DAO itself holds: its ETH and each token listed here. The vault is not included. <a class="fwc-link" href="#/about">About</a></p><dl class="rows">${row('DAO treasury', esc(eth(S.daoEth)))}${held.map(h => row(h[0].sym || M.short(h[0].address), esc(M.fmtUnits(h[1], h[0].dec, 4)))).join('')}${row('Ragequit', S.gov.ragequittable ? 'on' : 'off')}</dl>${field('quit', 'Shares to burn', 'SHARES', UI.quit, '10000')}<label class="fwc-field wide"><span class="fwc-label">Another token</span><span class="fwc-field-box"><input id="tok" data-in="tok" autocomplete="off" spellcheck="false" placeholder="0x…" value="${esc(UI.tok)}"></span><span class="fwc-field-note">A token the DAO holds that is not listed above is left behind unless its address is added here.${esc(tokGap())}</span></label><div id="qq">${quoteQuit()}</div><button class="fwc-btn fwc-btn-lg" data-act="ragequit">Ragequit</button>`;
+    return `<p>Burns shares for a pro-rata cut of what the DAO itself holds: its ETH and each token listed here. The vault is not included. <a class="fwc-link" href="#/about">About</a></p><dl class="rows">${row('DAO treasury', esc(eth(S.daoEth)))}${held.map(h => row(h[0].sym || M.short(h[0].address), esc(M.fmtUnits(h[1], h[0].dec, 4)))).join('')}${row('Ragequit', S.gov.ragequittable ? 'on' : 'off')}</dl>${field('quit', 'Shares to burn', 'SHARES', UI.quit, '10000')}<label class="fwc-field wide"><span class="fwc-label">Another token</span><span class="fwc-field-box"><input id="tok" data-in="tok" autocomplete="off" spellcheck="false" placeholder="0x…" value="${esc(UI.tok)}"></span><span class="fwc-field-note">A token the DAO holds that is not listed above is left behind unless its address is added here.${esc(tokGap())}</span></label><div id="qq">${quoteQuit()}</div><div id="qg">${quitGate()}</div>`;
   }
   function coin() {
     const s = S, mp = M.mintPrice(s), pp = M.poolPrice(s);
@@ -490,6 +515,7 @@ ${list.map(c => ONLY[c.key] ? ONLY[c.key](c) : '').join('')}
 
   /* ---- drawing -------------------------------------------------------------------------------- */
   function draw() {
+    drop();
     const [key, sub, sub2] = location.hash.replace(/^#\/?/, '').split(/[/?#]/);
     const [name, view] = Object.hasOwn(ROUTES, key) ? ROUTES[key] : ROUTES[''];
     document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === name));
@@ -653,8 +679,17 @@ ${list.map(c => ONLY[c.key] ? ONLY[c.key](c) : '').join('')}
     /* The menu stays open: the code to scan is drawn in it. */
     async pair() { try { await chain.pair(); } catch (e) { say('Failed: the phone wallet relay could not be reached. ' + Model.errText(e)); } },
     async disconnect() { closeMenus(); await chain.disconnect(); await me(); draw(); },
-    tab(d) { UI.tab = d.k; draw(); },
-    qtok(d) { UI.skip[d.k] = !UI.skip[d.k]; $('qq').innerHTML = quoteQuit(); },
+    tab(d) { UI.tab = d.k; ACK = 0; draw(); },
+    qtok(d) { UI.skip[d.k] = !UI.skip[d.k]; requit(); },
+    /* Set in place, so the box keeps the keyboard's focus. */
+    ack(d, b) {
+      ACK = Number(d.i) + (b.checked ? 1 : 0);
+      drop();
+      const boxes = [...document.querySelectorAll('[data-act="ack"]')];
+      boxes.forEach((x, i) => { x.checked = i < ACK; x.disabled = i > ACK; });
+      const go = document.querySelector('[data-hold]');
+      if (go) go.disabled = ACK < boxes.length;
+    },
     filter(d) { UI.filter = d.k; draw(); },
     sort(d) { UI.sort = d.k; draw(); },
     kind(d) { UI.kind = d.k; draw(); },
@@ -684,7 +719,8 @@ ${list.map(c => ONLY[c.key] ? ONLY[c.key](c) : '').join('')}
       if (UI.tok.trim() && !UI.extra) return say('The DAO holds none of the token you added. Correct the address or clear the field.');
       const q = quitOf(v, 1);
       if (!q.pays.some(p => p[1] > 0n)) return say('That would burn the shares and pay nothing.');
-      run(() => chain.ragequit(v, q.list), 'Done. The shares are burned.');
+      if (!quitReady() || ACK < M.quitFacts(v, S).length) return say('Confirm each statement first.');
+      run(() => chain.ragequit(v, q.list), 'Done. The shares are burned.').then(ok => { if (ok) { UI.quit = ''; ACK = 0; draw(); } });
     },
     vote(d) { run(() => chain.vote(BigInt(d.id), Number(d.s)), 'Done. Your vote is cast.'); },
     queue(d) { run(() => chain.queue(BigInt(d.id)), 'Done. The proposal is queued.'); },
@@ -752,20 +788,24 @@ ${list.map(c => ONLY[c.key] ? ONLY[c.key](c) : '').join('')}
       if (k === 'tok') {
         const a = UI.tok.trim();
         UI.extra = null;
-        if (M.isAddr(a)) chain.holds(a).then(t => { if (UI.tok.trim() === a && t.dao > 0n) { UI.extra = t; if ($('qq')) $('qq').innerHTML = quoteQuit(); } }, () => {});
+        if (M.isAddr(a)) chain.holds(a).then(t => { if (UI.tok.trim() === a && t.dao > 0n) { UI.extra = t; requit(); } }, () => {});
       }
-      if ($('qq') && (k === 'quit' || k === 'tok')) $('qq').innerHTML = quoteQuit();
+      if (k === 'quit' || k === 'tok') requit();
       if ($('tp') && /^f\d$/.test(k)) $('tp').innerHTML = preview();
       if ($('bp') && k === 'goal') $('bp').innerHTML = power();
     });
-    addEventListener('hashchange', () => { draw(); const m = location.hash === '#/members' && document.getElementById('members'); m ? m.scrollIntoView() : scrollTo(0, 0); });
-    Wallet.init({ wc: WC44, store, chain: CHAIN_ID, projectId: '__WC_PROJECT_ID__', name: 'FWC', onAccount: () => { if (chain) me().then(draw).catch(() => {}); }, onChain: () => {} });
+    document.addEventListener('pointerdown', e => { const b = e.target.closest('[data-hold]'); if (b && e.button === 0) hold(b); });
+    document.addEventListener('contextmenu', e => { if (e.target.closest('[data-hold]')) e.preventDefault(); });
+    document.addEventListener('keydown', e => { const b = e.target.closest('[data-hold]'); if (b && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); if (!e.repeat) hold(b); } });
+    document.addEventListener('keyup', e => { if (e.key === 'Enter' || e.key === ' ') drop(); });
+    addEventListener('hashchange', () => { ACK = 0; draw(); const m = location.hash === '#/members' && document.getElementById('members'); m ? m.scrollIntoView() : scrollTo(0, 0); });
+    Wallet.init({ wc: WC44, store, chain: CHAIN_ID, projectId: '__WC_PROJECT_ID__', name: 'FWC', onAccount: () => { ACK = 0; if (chain) me().then(draw).catch(() => {}); }, onChain: () => {} });
     /* A phone leaves the page for the wallet app, and the answer arrives while it is away. */
     document.addEventListener('visibilitychange', () => { if (!document.hidden) Wallet.resume(); });
     /* A read that failed leaves the page up, with what it has, and the refresh below asks again. */
     await start().catch(() => draw());
     /* A quiet refresh, skipped while someone is typing or a transaction is in flight. */
-    setInterval(() => { const a = document.activeElement; if (!BUSY && !(a && /INPUT|TEXTAREA/.test(a.tagName))) reload().catch(() => header()); }, 45000);
+    setInterval(() => { const a = document.activeElement; if (!BUSY && !HELD && !(a && /INPUT|TEXTAREA/.test(a.tagName))) reload().catch(() => header()); }, 45000);
   }
   return { boot };
 })();

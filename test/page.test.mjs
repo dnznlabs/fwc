@@ -176,3 +176,9 @@ test('the type is the brand\'s one font file, byte for byte', () => {
   assert.ok(Buffer.from(m[1], 'base64').equals(font), 'the inlined font is not branding/v1/assets/jetbrains-mono-500-subset.woff2');
   assert.equal([...DOC.matchAll(/@font-face/g)].length, 1);
 });
+
+test('no rule in theme.css sits after its closing tag, where a browser reads it as text', () => {
+  const css = readFileSync(new URL('../app/src/theme.css', import.meta.url), 'utf8');
+  assert.equal(css.split('</style>').length, 2);
+  assert.equal(css.split('</style>')[1].trim(), '');
+});

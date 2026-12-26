@@ -502,4 +502,14 @@ main { flex: 1; min-height: 0; padding-bottom: var(--space-12); }
 .links { margin: 0; padding-left: 1.1em; list-style: square; display: grid; gap: var(--space-1, 4px); }
 .links ::marker { color: var(--ink-muted); }
 .more { margin-left: auto; white-space: nowrap; }
+/* A statement to confirm, and the button that is held. The fill's three seconds are HOLD_MS in index.html. */
+.card .ack { display: flex; flex-direction: row; gap: var(--space-3); align-items: flex-start; font-size: 13px; line-height: 20px; cursor: pointer; }
+.ack input { flex: none; margin: 3px 0 0; accent-color: var(--ink); }
+.ack input:disabled + span { color: var(--ink-muted); }
+.hold { position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.hold span { position: relative; }
+.hold:not([disabled]) { color: var(--danger); border-color: var(--danger); }
+.hold::before { content: ""; position: absolute; inset: 0; width: 0; background: var(--danger); opacity: .2; }
+.hold.on::before { width: 100%; transition: width 3s linear; }
+#qg { display: grid; gap: var(--space-3); }
 </style>

@@ -121,6 +121,8 @@ A typed amount is digits with at most one point. A comma is refused, not dropped
 
 No contract lists what an address holds, so tokens are found from logs: every `Transfer` to the DAO or the vault, from any contract (`Dao.paidFilter`). `history.js` carries the tokens found up to its block, the page searches the blocks since on each visit, and what it finds is kept in `localStorage`. Each found token is asked for its balance and its decimals. `Chain.TOKENS` only names the common ones; any other is shown by its address, never by the symbol it gives itself. Most public endpoints refuse a log filter that names no contract; a connected wallet's endpoint usually answers it. When none does, Funds and the Ragequit tab name the blocks that were not searched. A ragequit that would pay nothing is refused.
 
+A ragequit is confirmed before it is sent. `Dao.quitFacts` is the statements: what is burned, what is paid, what is not, and what selling would pay instead, with the figures as last read. Each box opens the next, the last opens the button, and the button is held for three seconds, by pointer or by Enter or Space; letting go cancels it. A change to the amount, the tokens, the tab or the account clears the boxes.
+
 ## What may reach the page
 
 Everything read from the chain is text until `Model.esc` has seen it, and `test/escape.test.mjs` reads every interpolation in the page for that. A token's image is shown only when it is an inline base64 SVG; any other value is dropped (`Chain.tokenMeta`). The page loads nothing from another origin: the font, the mark and every image are in the document.

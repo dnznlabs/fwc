@@ -151,7 +151,9 @@ try {
   /* ---- ragequit, now that the sweep has given the DAO ETH of its own ---- */
   await go('shares');
   await click(`[data-act="tab"][data-k="${tabs[2]}"]`);
-  if (await page.locator('#quit').count()) await step('ragequit 1,000 shares', async () => { await page.fill('#quit', '1000'); await click('[data-act="ragequit"]'); });
+  if (await page.locator('#quit').count()) await step('ragequit 1,000 shares', async () => { await page.fill('#quit', '1000');
+    for (const box of await page.locator('[data-act="ack"]').all()) await box.check();
+    await page.locator('[data-hold="ragequit"]').click({ delay: 3300 }); });
   else console.log(`n/a   ${'ragequit'.padEnd(28)} closed: the DAO holds no ETH`);
 
   if (errors.length) { failed++; console.log('page errors:\n  ' + errors.join('\n  ')); }

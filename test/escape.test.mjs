@@ -32,13 +32,13 @@ const MARKUP = {
   row: [1], stat: [3], more: [0], field: [5], fund: [5], sub: [0], svg: [0],
   whoLink: [], copyBtn: [], addr: [], idv: [], sh: [], amt: [], opt: [], qr: [], label: [],
   lot: [], message: [], does: [], fields: [], preview: [], proposal: [], s02Stats: [], s02Keeper: [],
-  quoteQuit: [], pick: [], tradeBody: [], holders: [], power: [], line: [], feed: [], membersBand: [],
+  quoteQuit: [], quitGate: [], pick: [], tradeBody: [], holders: [], power: [], line: [], feed: [], membersBand: [],
 };
 /* `qr` is the vendored library's SVG of a code, drawn from modules and nothing else. */
 const VENDORED = ['qr'];
 /* An arrow with a body of statements: what it returns is read with the other returns. */
 const BLOCKS = ['label'];
-const FUNCTIONS = ['lot', 'message', 'does', 'fields', 'preview', 'proposal', 's02Stats', 's02Keeper', 'quoteQuit', 'tradeBody', 'holders', 'power', 'line', 'feed', 'membersBand'];
+const FUNCTIONS = ['lot', 'message', 'does', 'fields', 'preview', 'proposal', 's02Stats', 's02Keeper', 'quoteQuit', 'quitGate', 'tradeBody', 'holders', 'power', 'line', 'feed', 'membersBand'];
 
 /* Read by a person: what each is, and how many times the page interpolates it. A count that moves
    means a new use, which is read before the number is changed. */

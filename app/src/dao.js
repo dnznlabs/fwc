@@ -201,6 +201,18 @@ const Dao = (() => {
       .sort((x, y) => BigInt(x.address) < BigInt(y.address) ? -1 : 1);
     return { list: [ZERO].concat(held.map(t => t.address)), pays: [[null, cut(daoEth)]].concat(held.map(t => [t, cut(t.dao)])) };
   }
+  /** What a member confirms before a ragequit of `v` shares, in order. Each is what the DAO contract
+      does: it burns first, pays only from its own balance, and never reads the vault or the pool. */
+  function quitFacts(v, s) {
+    const n = s.vault.lots.length + s.vault.minis.length, stake = poolStake(s), sale = v ? sellOut(v, s) : 0n;
+    return [
+      'My shares are burned for good, and their votes with them. Nobody can undo it. To be a member again I would have to get new shares.',
+      'I receive only my part of what the DAO treasury holds: its ETH, now ' + fmtEth(s.daoEth) + ' Ξ, and the tokens ticked above. If the treasury is empty, I receive nothing.',
+      'I do NOT receive any part of the vault: not its ' + fmtEth(s.vault.eth) + ' Ξ, and none of its ' + n + ' pieces.' + (stake.eth > 0n ? ' Nor any part of the DAO\'s liquidity in the pool.' : ''),
+      'What I leave behind belongs to the members who stay. I have no claim on it later, even if the vault is swept or its pieces are sold.',
+      'This is not a sale. Selling to the pool is a separate way out' + (sale > 0n ? ', and would pay about ' + fmtEth(sale, 6) + ' Ξ for these shares now.' : '.'),
+    ];
+  }
   const TEMPLATES = [
     { key: 'custom', label: 'Custom call', fields: [['Target address', '0x…'], ['ETH to send', '0'], ['Calldata', '0x']], build: f => { need(isAddr(f[0]), 'Enter the target address.'); const v = parseUnits(f[1] || '0'); need(v !== null, 'The ETH amount is not valid.'); const d = String(f[2] || '').trim() || '0x'; need(/^0x([0-9a-fA-F]{2})*$/.test(d), 'The calldata is not valid hex.'); return { to: f[0].trim(), value: v, data: d }; } },
     { key: 'send', label: 'Send vault ETH', fields: [['Recipient', '0x…'], ['Amount, Ξ', '0.25']], build: (f, A) => { need(isAddr(f[0]), 'Enter the recipient address.'); const v = parseUnits(f[1]); need(v, 'Enter an amount of ETH.'); return viaVault(A, f[0].trim(), v, '0x'); } },
@@ -387,7 +399,7 @@ const Dao = (() => {
 
   return {
     ZERO, E18, STATES, SUPPORT, parseUnits, fmtUnits, fmtEth, fmtShares, pct, fmtUsd, short, word, ago, span,
-    decodeProposal, encodeProposal, proposalId, proposalIndex, plain, tally, nextStep, bucket, explain, TEMPLATES, quit, isAddr, paidFilter, paid, once,
+    decodeProposal, encodeProposal, proposalId, proposalIndex, plain, tally, nextStep, bucket, explain, TEMPLATES, quit, quitFacts, isAddr, paidFilter, paid, once,
     poolOut, mintOut, bestBuy, sellOut, floorBy, poolFloor, impact, poolStake, poolId, progress, totals, mintPrice, poolPrice, errText,
     TOPICS, logFilters, events, known,
   };

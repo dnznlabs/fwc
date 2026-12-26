@@ -26,7 +26,7 @@ const name = a => ({ [A.dao.toLowerCase()]: 'DAO', [A.vault.toLowerCase()]: 'Vau
 
 const COVERED = ['ago', 'bestBuy', 'bucket', 'decodeProposal', 'encodeProposal', 'errText', 'events', 'explain', 'floorBy', 'fmtEth',
   'fmtShares', 'fmtUnits', 'fmtUsd', 'impact', 'isAddr', 'known', 'logFilters', 'mintOut', 'mintPrice', 'nextStep', 'once', 'paid', 'paidFilter', 'parseUnits', 'pct', 'plain', 'poolFloor', 'poolId',
-  'poolOut', 'poolPrice', 'poolStake', 'progress', 'proposalId', 'proposalIndex', 'quit', 'sellOut', 'short', 'span', 'tally', 'totals', 'word'];
+  'poolOut', 'poolPrice', 'poolStake', 'progress', 'proposalId', 'proposalIndex', 'quit', 'quitFacts', 'sellOut', 'short', 'span', 'tally', 'totals', 'word'];
 
 test('every function dao.js exports is covered here, and every declared function is reachable', () => {
   const exported = Object.keys(Dao).filter(k => typeof Dao[k] === 'function').sort();
@@ -450,6 +450,19 @@ test('known lists the ids history says the vault received, once each and in orde
   assert.deepEqual(Dao.known([]), { pass: [], mini: [] });
 });
 
+test('the statements before a ragequit say what is burned, what is paid and what is not', () => {
+  const s = { ...STATE, daoEth: E18 / 2n, vault: { eth: 2n * E18, lots: [1, 2], minis: [3] } };
+  const f = Dao.quitFacts(1000n * E18, s);
+  assert.equal(f.length, 5);
+  assert.match(f[0], /burned for good/);
+  assert.ok(f[1].includes('now ' + Dao.fmtEth(s.daoEth) + ' Ξ'));
+  assert.ok(f[2].includes('NOT') && f[2].includes(Dao.fmtEth(s.vault.eth) + ' Ξ') && f[2].includes('3 pieces') && !f[2].includes('pool'));
+  assert.ok(f[4].includes(Dao.fmtEth(Dao.sellOut(1000n * E18, s), 6) + ' Ξ'));
+  /* With liquidity of the DAO's own that is named too, and with no amount typed there is no figure. */
+  const lp = Dao.quitFacts(null, { ...s, pool: { ...POOL, lp: 1n, lpSupply: 2n } });
+  assert.match(lp[2], /liquidity in the pool/);
+  assert.match(lp[4], /way out\.$/);
+});
 test('a ragequit claims ETH and every token the DAO holds, in the order the DAO insists on', () => {
   const ZERO = '0x0000000000000000000000000000000000000000';
   const weth = { sym: 'WETH', address: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2', dec: 18, dao: 4n * E18 };
