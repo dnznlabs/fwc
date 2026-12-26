@@ -1,0 +1,26 @@
+:root, [data-theme="paper"] {
+  --ground: #f3eee4;
+  --surface: #fbf8f1;
+  --sunk: #e9e2d4;
+  --line: #d5ccbb;
+  --line-strong: #847a6b;
+  --ink-muted: #5f574c;
+  --ink: #17130f;
+  --danger: #9a1c12;
+}
+[data-theme="vault"] {
+  --ground: #12100e;
+  --surface: #1c1916;
+  --sunk: #0a0908;
+  --line: #2e2a25;
+  --line-strong: #7a7165;
+  --ink-muted: #a89e8f;
+  --ink: #f1ebdf;
+  --danger: #ffa08c;
+}
+:root {
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --space-6: 24px; --space-8: 32px; --space-12: 48px; --space-16: 64px;
+  --radius: 0;
+  --font: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}

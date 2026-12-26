@@ -1,0 +1,14 @@
+{
+  "chainId": 1,
+  "read": "2026-12-26",
+  "commit": "da619686d4f6ea341a9f5af060c2e2e7728835ea",
+  "compiler": "0.8.38",
+  "rpc": "https://ethereum-rpc.publicnode.com",
+  "contracts": {
+    "App": {
+      "address": "0x8AD7A1047D861d56b2942aFaF30E714361a2214e",
+      "codeKeccak": "0x1965be029f3b9544fcad44c67b70f8440c9e30c4571c1e27fde4a48b54e0e826",
+      "immutables": []
+    }
+  }
+}

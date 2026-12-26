@@ -1,0 +1,26 @@
+version: "0.5"
+
+processes:
+  # DEV ONLY. Every interface, so a wallet outside the VM can reach it; anvil's admin RPC is
+  # unauthenticated and its keys are public. Never run this on a shared network.
+  # A fork of mainnet from ETH_RPC_URL, chain id 31337: scripts/anvil-fork.sh says why.
+  anvil:
+    command: "bash scripts/anvil-fork.sh"
+    availability:
+      restart: "on_failure"
+    readiness_probe:
+      exec:
+        command: "cast block-number --rpc-url http://127.0.0.1:$ANVIL_PORT"
+      initial_delay_seconds: 1
+      period_seconds: 2
+      failure_threshold: 30
+
+  # One-shot: the fork starts without `App`, so every start redeploys. The logs of the last fork
+  # are removed first: one left by a deploy that died part-way would stop this one (scripts/stale-logs.sh).
+  deploy:
+    command: "make stale-logs deploy addresses"
+    availability:
+      restart: "no"
+    depends_on:
+      anvil:
+        condition: process_healthy

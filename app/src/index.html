@@ -1,0 +1,773 @@
+<!doctype html>
+<html lang="en" data-theme="paper">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FWC — Collector DAO</title>
+<meta name="description" content="FWC, a collector DAO. Members pool ETH for shares, vote on what to acquire, and the vault holds it.">
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA5NiA5NiI+PHJlY3Qgd2lkdGg9Ijk2IiBoZWlnaHQ9Ijk2IiBmaWxsPSIjMTcxMzBmIi8+PHBhdGggZmlsbD0iI2YzZWVlNCIgZD0iTTE0IDgyVjQySDhWMzBoNnYtNGMwLTkgNS0xNCAxNC0xNGgxMHYxMmgtOGMtMyAwLTQgMS00IDR2MmgxMnYxMkgyNnY0MHoiLz48cmVjdCB4PSI1MCIgeT0iMTQiIHdpZHRoPSIzMiIgaGVpZ2h0PSI2OCIgZmlsbD0iI2YzZWVlNCIvPjwvc3ZnPg==">
+<style>
+/*@inline theme.css@*/
+</style>
+</head>
+<body>
+/*@inline layout.html@*/
+<script>
+/*@inline eth.js@*/
+</script>
+<script>
+/*@inline model.js@*/
+</script>
+<script>
+/*@inline dao.js@*/
+</script>
+<script>
+/*@module WC44 wc44/wc44.js@*/
+</script>
+<script>
+/*@module QR wc44/qr.js@*/
+</script>
+<script>
+/*@inline wallet.js@*/
+</script>
+<script>
+/*@inline chain.js@*/
+</script>
+<script>
+/*@inline history.js@*/
+</script>
+<script>
+
+/* The page: routes, views and the one path every action takes. It reads the chain only through the
+   port in chain.js and decides nothing that model.js could decide instead. Everything read from the
+   chain is text until `esc` has seen it: chat, descriptions and names are written by strangers. */
+const App = (() => {
+  const $ = id => document.getElementById(id);
+  const esc = Model.esc;
+  const DISCORD = 'https://discord.gg/BcCuasMbg';
+  /* The library's own SVG, drawn from the pairing link alone. */
+  const qr = uri => QR.qrSvg(uri);
+  /*store*/
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
+  };
+  /*store*/
+  const K_THEME = Model.storeKey('theme');
+  const M = Dao, A = Chain.A;
+  const BUILD = '__VERSION__', COMMIT = '__COMMIT__', CHAIN_ID = Number('__CHAIN_ID__');
+  /* The brand guide lives in the repository, not on chain. */
+  const BRAND = 'https://github.com/dnznlabs/fwc/blob/main/branding/v1/brand.pdf';
+  let chain = null, S = null, ME = null, BUSY = false;
+  /* LIVE once a read has landed this visit. Until then S, if there is one, is what the last visit
+     read, and DOWN is why this one has not: nothing is sent on figures that old. */
+  let LIVE = false, DOWN = '';
+
+  /* ---- where a read goes ---------------------------------------------------------------------- */
+  /* `Model.readOrder` decides it and nobody else: the visitor's preference, a connected wallet on
+     this chain, their own endpoint, and the page's table only where they have set none. `pageRead`
+     is the one transport every read is asked of, and the only code that reaches a wallet for one. */
+  const K_READ = Model.storeKey('read-order'), K_RPC = Model.storeKey('endpoint', CHAIN_ID), K_HELD = Model.storeKey('pieces', CHAIN_ID + '.' + BUILD);
+  const net = (u, o) => fetch(u, Object.assign({ signal: AbortSignal.timeout(12000) }, o));
+  const ENDS = {};
+  const endAt = at => ENDS[at] || (ENDS[at] = Model.rpcProvider(at, net));
+  /* GOOD is the table entry that answered last, asked first next time. VIA is what answered the
+     last read, as `readOrder` names it, for the status line. DEV_RPC stands in for the table. */
+  let GOOD = 0, VIA = null, DEV_RPC = '';
+  /* The visitor's own endpoint, and whether it failed to start the page on this visit: then the
+     public ones are asked until it is saved again, or a bad setting would be a page that never opens. */
+  let OWN_DOWN = false;
+  const saved = () => Model.endpoint(store.get(K_RPC));
+  const own = () => OWN_DOWN ? null : saved();
+  const listed = () => DEV_RPC ? [DEV_RPC] : Chain.RPCS.map((u, i, l) => l[(GOOD + i) % l.length]);
+  const readOrder = () => Model.readOrder(store.get(K_READ) === 'endpoint' ? 'endpoint' : '', { wallet: !!Wallet.provider(CHAIN_ID), own: own(), list: listed() });
+  const pageRead = Model.readThrough(
+    () => readOrder().map(x => x.via === 'wallet' ? Wallet.provider(CHAIN_ID) : endAt(x.at)).filter(Boolean),
+    i => { VIA = readOrder()[i] || null; const k = VIA && VIA.at ? Chain.RPCS.indexOf(VIA.at) : -1; if (k >= 0) GOOD = k; },
+    (i, e, method) => { const x = readOrder()[i]; MISSED.unshift({ at: Date.now(), who: !x ? '' : x.via === 'wallet' ? 'your wallet' : host(x.at), method: method || '', why: Model.errText(e) || 'no answer' }); MISSED.length = Math.min(MISSED.length, 30); MISSES++; });
+  /* Every read a source refused on this visit, newest first, whether or not another answered it:
+     Settings lists them. MISSES counts the ones since the last refresh began, for the status line. */
+  const MISSED = [];
+  let MISSES = 0;
+  const host = at => { try { return new URL(at).host; } catch (e) { return ''; } };
+
+  /* ---- what is newer than history.js ---------------------------------------------------------- */
+  /* NEW holds the events read from logs since the block history.js ends at, and SEEN the block they
+     are whole up to. GAP is set while a read stopped short: `{ partial, wall }`, and the events
+     above it. FOUND is what an id-by-id scan of the vault turned up, kept for this build. */
+  let NEW = [], SEEN = Activity.block || 0, GAP = null, SCANNED = false;
+  /* The tokens found paying the DAO or the vault: history's, then the ones this device found, kept
+     so one found once is not lost to an endpoint that will not search. TTOP is the block searched
+     up to, and TMISS the stretch no endpoint would search, `[from, to]`. */
+  const K_TOKS = Model.storeKey('tokens', CHAIN_ID);
+  let TOKS = (Activity.tokens || []).slice(), TTOP = Activity.block || 0, TMISS = null;
+  try { for (const a of JSON.parse(store.get(K_TOKS) || '[]')) if (M.isAddr(a) && !TOKS.includes(a)) TOKS.push(a); } catch (e) {}
+  /* What the log reads since history.js found is kept on the device, for this build alone, so a
+     visit reads only what is newer. Kept only once it is half an hour and 150 blocks old: older
+     than any block the chain could still replace. */
+  const K_LOGS = Model.storeKey('activity', CHAIN_ID + '.' + BUILD), K_STATE = Model.storeKey('last-read', CHAIN_ID + '.' + BUILD);
+  try {
+    const j = JSON.parse(store.get(K_LOGS) || '{}');
+    if (j.seen > SEEN && Array.isArray(j.events) && j.events.every(e => e && typeof e.t === 'number' && typeof e.kind === 'string')) { SEEN = j.seen; NEW = j.events; }
+    if (j.ttop > TTOP) TTOP = j.ttop;
+  } catch (e) {}
+  const tokGap = () => TMISS ? ' No endpoint would search blocks ' + TMISS[0] + ' to ' + TMISS[1] + ' for tokens, so one that arrived then may be missing.' : '';
+  const ids = v => Array.isArray(v) ? v.filter(n => Number.isInteger(n) && n >= 0 && n < 1e6).slice(0, 2000) : [];
+  function found() { try { const j = JSON.parse(store.get(K_HELD) || '{}'); return { pass: ids(j.pass), mini: ids(j.mini) }; } catch (e) { return { pass: [], mini: [] }; } }
+  const recent = () => NEW.concat(GAP ? GAP.events : []);
+  function known() {
+    const k = M.known(Activity.acquired.concat(recent())), f = found(), join = (a, b) => [...new Set(a.concat(b))].sort((x, y) => x - y);
+    return { pass: join(k.pass, f.pass), mini: join(k.mini, f.mini) };
+  }
+  /* What the visitor has typed or chosen, kept across redraws. */
+  const UI = { tab: 'buy', pay: '', sell: '', quit: '', tok: '', extra: null, skip: {}, filter: 'all', open: {}, confirm: '', chat: '', form: false, pd: '', tpl: 'custom', f0: '', f1: '', f2: '', goal: '1', del: '', rpc: null };
+
+  /* ---- small pieces --------------------------------------------------------------------------- */
+  const eth = (wei, dp) => M.fmtEth(wei, dp) + ' Ξ';
+  const KNOWN = () => ({ [A.zamm.toLowerCase()]: 'Pool', [A.keeper.toLowerCase()]: 'Keeper', [A.vault.toLowerCase()]: 'Vault', [A.dao.toLowerCase()]: 'DAO', [A.sale.toLowerCase()]: 'Sale', [A.pass.toLowerCase()]: 'TokenWorks S02', [A.mini.toLowerCase()]: 'MiniChain', [A.fees.toLowerCase()]: 'Fee splitter', '0x006cd14f36f65ecbb29b2519ccbe63a0dc8549f2': 'Guardian' });
+  function who(a) {
+    if (!a) return 'a member';
+    const m = S.members.find(x => x.account.toLowerCase() === a.toLowerCase());
+    return KNOWN()[a.toLowerCase()] || (m && m.name) || M.short(a);
+  }
+  const same = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+  /* A name that opens the member's page; anything that is not a member stays plain text. */
+  const whoLink = a => a && S.members.some(m => same(m.account, a)) ? `<a class="fwc-link plain" href="#/m/${esc(a)}">${esc(who(a))}</a>` : esc(who(a));
+  const day = t => { const d = new Date(t * 1000); return isNaN(d) ? '' : d.toISOString().slice(0, 10); };
+  const ext = (kind, id, text) => { const u = chain.link(kind, id); return u ? `<a class="fwc-link" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(text)} ↗</a>` : esc(text); };
+  const stat = (label, figure, unit, note) => `<div class="fwc-stat"><span class="fwc-label">${esc(label)}</span><span class="fwc-stat-figure">${esc(figure)}${unit ? `<small${unit === 'Ξ' ? ' class="xi"' : ''}>${esc(unit)}</small>` : ''}</span>${note ? `<span class="fwc-stat-note">${note}</span>` : ''}</div>`;
+  /* An address or a transaction: shortened, linked to the explorer, with a button that copies the whole of it. */
+  const copyBtn = v => `<button class="textlink cp" data-act="copy" data-v="${esc(v)}" aria-label="Copy ${esc(v)}" title="Copy"><svg class="i-copy" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8"/><path d="M10.5 5.5v-3h-8v8h3"/></svg><svg class="i-done" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2.5 8.5l3.5 3.5 7.5-8"/></svg></button>`;
+  const addr = (kind, v) => `<span class="fwc-data cpy" title="${esc(v)}">${ext(kind, v, M.short(v))}${copyBtn(v)}</span>`;
+  /* A nonce or any other long id: shortened, with the same button and no link. */
+  const idv = v => `<span class="fwc-data cpy" title="${esc(v)}">${esc(M.short(String(v)))}${copyBtn(v)}</span>`;
+  /* An exact share figure, to two places with the zeros kept, so it sits in line with the short ones. */
+  const two = v => { const [w, f = ''] = M.fmtUnits(v, 18, 2).split('.'); return w + '.' + f.padEnd(2, '0'); };
+  const more = (href, text) => `<a class="fwc-link more" href="${href}">${esc(text)} →</a>`;
+  const row = (k, v) => `<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`;
+  const field = (id, label, unit, value, ph, note) => `<label class="fwc-field wide"><span class="fwc-label">${esc(label)}</span><span class="fwc-field-box"><input id="${esc(id)}" data-in="${esc(id)}" inputmode="decimal" autocomplete="off" placeholder="${esc(ph)}" value="${esc(value)}"><span class="fwc-field-unit">${esc(unit)}</span></span>${note || ''}</label>`;
+
+  /* What the vault holds, as collections, read from the chain. Anything true of one collection
+     only (S02's refundable ETH, its fees, its keeper) lives on that collection's own page, so adding
+     a collection is adding an entry here. */
+  function cols() {
+    const s = S, t = M.totals(s), n = s.vault.lots.length, m = s.vault.minis.length;
+    const list = [{
+      key: 's02', name: 'TokenWorks S02', maker: 'TokenWorks', address: A.pass, kind: 'pass', unit: n === 1 ? 'pass' : 'passes',
+      about: 'Patron passes from TokenWorks season two. Each holds refundable ETH while it vests and earns fees. Minting has closed.',
+      lots: s.vault.lots.map(l => ({ id: l.id, image: l.image, alt: 'TokenWorks S02 pass ' + l.id, rows: [['Refundable', eth(l.locked)], ['Fees earned', eth(l.pending + l.claimed)]], more: [['Unclaimed', eth(l.pending)]] })),
+    }, {
+      key: 'minichain', name: 'MiniChain', maker: 'MiniChain', address: A.mini, kind: 'mini', sq: true, unit: m === 1 ? 'token' : 'tokens',
+      about: 'Each token owns one MiniChain and collects half its transaction fees.',
+      lots: s.vault.minis.map(l => ({ id: l.id, image: l.image, alt: 'MiniChain ' + l.id, rows: [['Stone', l.stone || 'unknown'], ['Cut', l.cut || 'unknown']], more: [['Status', l.status || 'unknown']] })),
+    }];
+    return list;
+  }
+  const held = cols;
+  function lot(c, l, big) {
+    const art = `<a href="#/c/${esc(c.key)}/${esc(l.id)}" aria-label="${esc(l.alt)}">` + (l.image ? `<div class="fwc-lot-art art${c.sq ? ' sq' : ''}"><img src="${esc(l.image)}" alt="${esc(l.alt)}"></div>` : `<div class="fwc-lot-art">${esc(c.name)} #${esc(l.id)}</div>`) + '</a>';
+    const rows = l.rows.concat(big ? l.more : []).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('') + (big && c.kind ? `<div><dt>Token</dt><dd>${ext(c.kind, l.id, '#' + l.id)}</dd></div>` : '');
+    return `<article class="fwc-lot${big ? ' lot-lg' : ''}"><div class="fwc-lot-mat">${art}</div><div class="fwc-lot-label"><div class="fwc-lot-head"><span class="fwc-label">Piece ${esc(l.id)}</span><span class="fwc-dot" title="Acquired"></span></div><h3 class="fwc-lot-title">${esc(c.name)}</h3><dl class="fwc-kv">${rows}</dl></div></article>`;
+  }
+  function message(m) {
+    return `<div class="fwc-msg wide"><span class="fwc-msg-no">#${esc(m.index)}</span><div><p class="fwc-msg-body${UI.open['m' + m.index] ? '' : ' clamp'}">${esc(m.text)}</p><p class="fwc-msg-meta">${whoLink(m.from)}${m.text.length > 260 ? ` · <button class="textlink" data-act="open" data-id="m${esc(m.index)}">${UI.open['m' + m.index] ? 'Less' : 'Read all'}</button>` : ''}</p></div></div>`;
+  }
+
+  /* What a call does, in words, with a way to check the words against someone else's decoder. */
+  const explain = c => M.explain(c, who, Object.assign({ tokens: Chain.TOKENS }, A));
+  function does(c) {
+    const check = c.data && c.data !== '0x' ? `<a class="fwc-link" href="https://calldata.eth.sh/decoder?calldata=${esc(c.data)}" target="_blank" rel="noopener noreferrer">Verify on calldata.eth.sh ↗</a>` : '';
+    return `<div class="does"><ul>${explain(c).map(l => `<li style="margin-left:${l.depth * 16}px"${l.unknown ? ' class="unknown"' : ''}>${esc(l.text)}</li>`).join('')}</ul></div>${fields(c)}${check ? `<p class="verify">${check}</p>` : ''}`;
+  }
+  /* The call exactly as it is submitted, under the readable lines. */
+  function fields(c) {
+    const data = c.data && c.data !== '0x' ? c.data : '0x', op = c.op === undefined ? 0 : c.op;
+    return `<div class="raw"><span class="fwc-label">As submitted</span><dl class="rows">${row('Target', addr('address', c.to))}${row('Value', `<span class="fwc-data">${esc(String(c.value))} wei</span> · ${esc(eth(c.value))}`)}${row('Operation', `<span class="fwc-data">${esc(String(op))}</span> · ${op === 0 ? 'call' : 'delegatecall'}`)}${c.nonce ? row('Nonce', idv(c.nonce)) : ''}${row('Calldata', data === '0x' ? '<span class="fwc-data">0x</span> · none' : `<span class="fwc-data">${esc(String((data.length - 2) / 2))} bytes · selector ${esc(data.slice(0, 10))}</span>`)}</dl>${data === '0x' ? '' : `<pre class="hex" tabindex="0" aria-label="Calldata">${esc(data)}</pre>`}</div>`;
+  }
+  const template = () => M.TEMPLATES.find(t => t.key === UI.tpl) || M.TEMPLATES[0];
+  /* The form's call, as the DAO will make it: a plain call, never a delegatecall. */
+  const built = () => ({ op: 0, ...template().build([UI.f0, UI.f1, UI.f2], A, S.tokens) });
+  function preview() { try { return does(built()); } catch (e) { return `<p class="fwc-field-note">${esc(e.message)}</p>`; } }
+
+  function proposal(p, brief) {
+    const t = M.tally(p), state = M.STATES[p.state], step = M.nextStep(p, S.gov), key = 'p' + p.id;
+    const text = M.plain(p.description) || 'No description.';
+    const voted = ME && p.voters.find(v => v.voter.toLowerCase() === ME.address.toLowerCase());
+    /* The DAO counts the votes an account had in the block the proposal opened in, and refuses none. */
+    const none = !!ME && !!ME.weights && ME.weights[p.id.toString()] === 0n;
+    const quorum = p.snapshotSupply * BigInt(S.gov.quorumBps) / 10000n;
+    let act = '';
+    if (!brief) {
+      if (step === 'vote') {
+        act = voted ? `<span class="fwc-tag fwc-tag-quiet">You voted ${['against', 'for', 'abstain'][voted.support]}</span>`
+          : `<div class="vote"><span class="fwc-label">Vote</span><div class="vote-row">${[[1, 'For'], [0, 'Against'], [2, 'Abstain']].map(([s, l]) => `<button class="fwc-btn" data-act="vote" data-id="${esc(p.id)}" data-s="${esc(s)}"${none ? ' disabled' : ''}>${esc(l)}</button>`).join('')}</div>${none ? '<p class="fwc-field-note">This account had no votes when the proposal opened, so it cannot vote on it.</p>' : ''}${p.call ? '' : '<p class="fwc-field-note">This page cannot show what this proposal would do: its call was not posted where the page reads.</p>'}</div>`;
+      } else if (step === 'queue') act = `<button class="fwc-btn" data-act="queue" data-id="${esc(p.id)}">Queue</button>`;
+      else if (step === 'wait') act = `<span class="fwc-muted">Timelock ends ${esc(new Date((p.queuedAt + S.gov.timelock) * 1000).toUTCString())}.</span>`;
+      else if (step === 'execute' && p.call) {
+        act = UI.confirm === key
+          ? `<div class="card confirm"><span class="fwc-label">Runs as the DAO</span><dl class="rows">${row('Target', addr('address', p.call.to))}${row('Value', esc(eth(p.call.value)))}${row('Kind', p.call.op === 0 ? 'call' : 'delegatecall')}${row('Calldata', `<span class="fwc-data">${esc(p.call.data.slice(0, 74))}${p.call.data.length > 74 ? '…' : ''}</span>`)}</dl><div class="actions"><button class="fwc-btn fwc-btn-dot" data-act="execute" data-id="${esc(p.id)}">Execute</button><button class="fwc-btn" data-act="confirm" data-id="">Back</button></div></div>`
+          : `<button class="fwc-btn" data-act="confirm" data-id="${esc(key)}">Review and execute</button>`;
+      }
+    }
+    const w = v => t.share(v).toFixed(2);
+    const tag = `<span class="fwc-tag${state === 'Active' ? ' fwc-tag-solid' : state === 'Executed' ? '' : ' fwc-tag-quiet'}">${state === 'Active' ? '<span class="fwc-dot"></span>' : ''}${esc(state)}</span>`;
+    const by = `<span class="fwc-label">${whoLink(p.proposer)} · ${esc(M.ago(S.time - p.createdAt))}</span>`;
+    const body = `<h3 class="fwc-prop-title${UI.open[key] ? '' : ' clamp'}">${esc(text)}</h3>${text.length > 240 && !brief ? `<button class="textlink" style="align-self:flex-start" data-act="open" data-id="${esc(key)}">${UI.open[key] ? 'Less' : 'Read all'}</button>` : ''}${!brief && p.call ? does(p.call) : ''}`;
+    const bar = `<div class="fwc-votes" title="Scaled to the share supply when voting opened">${p.for ? `<i class="for" style="width:${esc(w(p.for))}%"></i>` : ''}${p.against ? `<i class="against" style="width:${esc(w(p.against))}%"></i>` : ''}${p.abstain ? `<i class="abstain" style="width:${esc(w(p.abstain))}%"></i>` : ''}${S.gov.quorumBps > 0 && S.gov.quorumBps < 10000 ? `<b class="q${t.cast >= quorum ? ' met' : ''}" style="left:${(S.gov.quorumBps / 100).toFixed(2)}%" title="Quorum, ${S.gov.quorumBps / 100}% of the shares"></b>` : ''}</div><div class="fwc-tally"><span class="for"><b class="k">For</b> ${esc(M.fmtShares(p.for))}</span><span class="against"><b class="k">Against</b> ${esc(M.fmtShares(p.against))}</span><span class="abstain"><b class="k">Abstain</b> ${esc(M.fmtShares(p.abstain))}</span><span class="fwc-muted">${esc(t.turnout)}% turnout · quorum ${t.cast >= quorum ? 'met' : 'needs ' + esc(M.fmtShares(quorum))}</span></div>`;
+    /* On its own page a proposal reads left to right: what it is, then where it stands. */
+    if (!brief) return `<article class="fwc-prop wide split"><div class="say"><div class="fwc-prop-head">${by}${tag}</div>${body}</div><div class="stand">${bar}${act ? `<div class="actions">${act}</div>` : ''}</div></article>`;
+    return `<article class="fwc-prop wide"><div class="fwc-prop-head">${by}${tag}</div>${body}${bar}</article>`;
+  }
+
+  /* ---- views ---------------------------------------------------------------------------------- */
+  function home() {
+    const s = S, t = M.totals(s), list = cols(), lots = held().reduce((n, c) => n + c.lots.length, 0), talk = s.messages.slice(-3).reverse(), props = s.proposals.slice(-2).reverse();
+    return `<section class="hero"><div class="copy"><span class="fwc-label">${list.length} collections · ${esc(lots)} pieces</span><h1 class="d-lg">Collector DAO</h1><p class="lede">${s.members.length} members pool funds via $${esc(s.dao.symbol)} shares, acquire works by proposal and quorum vote, and hold assets in the DAO-owned vault.</p><div class="cta"><a class="fwc-btn fwc-btn-dot fwc-btn-lg" href="#/shares">Purchase shares</a><a class="fwc-btn fwc-btn-lg" href="#/about">About</a></div></div><div class="card"><span class="fwc-label">Vault balance</span><p class="fwc-stat-figure">${esc(M.fmtEth(s.vault.eth))}<small class="xi">Ξ</small></p><dl class="rows">${list.map(c => row(c.name, `<a class="fwc-link" href="#/c/${esc(c.key)}">${c.lots.length} ${esc(c.unit)}</a>`)).join('')}</dl></div></section>
+<section class="band"><div class="stats">${stat('Pieces held', String(lots))}${stat('Members', String(s.members.length))}${stat('Fees earned', M.fmtEth(t.earned), 'Ξ')}${stat('Ξ per 1M shares', M.fmtEth(t.perMillion), 'Ξ')}</div></section>
+${list.map(c => `<section class="band"><header><h2 class="d-md">${esc(c.name)}</h2>${more('#/c/' + esc(c.key), 'View all')}</header><div class="wall">${c.lots.slice(0, 5).map(l => lot(c, l)).join('')}</div></section>`).join('')}
+<section class="band"><header><h2 class="d-md">Activity</h2>${more('#/activity', 'View all')}</header>${feed(events(), 6)}</section>
+<section class="two"><div class="band"><header><h2 class="d-md">Discussion</h2>${more('#/govern', 'View all')}</header>${talk.map(message).join('') || '<p class="fwc-muted">No messages.</p>'}</div><div class="band"><header><h2 class="d-md">Proposals</h2>${more('#/govern', 'View all')}</header><div class="props">${props.map(p => proposal(p, true)).join('')}</div></div></section>`;
+  }
+
+  /* One collection. The part under the wall is the collection's own: only S02 has a keeper. */
+  function collection(key, id) {
+    const c = cols().find(x => x.key === key);
+    if (!c) return home();
+    const one = id && c.lots.find(l => String(l.id) === id);
+    if (one) return lotPage(c, one);
+    return `<div class="page-head"><span class="fwc-label"><a href="#/">Collections</a> · ${esc(c.maker)}</span><h1 class="d-lg">${esc(c.name)}</h1></div>
+${key === 's02' ? s02Stats() : ''}<section class="band"${key === 's02' ? '' : ' style="border-top:0;padding-top:0"'}><div class="wall">${c.lots.map(l => lot(c, l, true)).join('')}</div></section>
+${key === 's02' ? s02Keeper() : ''}<section class="band"><dl class="rows">${row('Contract', addr('address', c.address))}${row('Held by', ext('address', S.vault.address, 'Vault'))}</dl></section>`;
+  }
+  function lotPage(c, l) {
+    const got = Activity.acquired.find(e => e.coll === c.key && e.token === l.id) || S.events.find(e => e.kind === 'acquired' && e.coll === c.key && e.token === l.id);
+    const via = !got ? '' : got.via === 'keeper' ? 'Keeper remint' : got.via ? esc(title(got.via)) : same(got.from, M.ZERO) ? 'Minted to the vault' : '';
+    const i = c.lots.indexOf(l), prev = c.lots[i - 1], next = c.lots[i + 1];
+    return `<div class="page-head"><span class="fwc-label"><a href="#/">Collections</a> · <a href="#/c/${esc(c.key)}">${esc(c.name)}</a></span><h1 class="d-lg">Piece ${esc(l.id)}</h1></div>
+<div class="lot-page"><div class="fwc-lot-mat">${l.image ? `<div class="fwc-lot-art art${c.sq ? ' sq' : ''}"><img src="${esc(l.image)}" alt="${esc(l.alt)}"></div>` : ''}</div><div><dl class="rows">${l.rows.concat(l.more).map(([k, v]) => row(k, esc(v))).join('')}${got ? row('Acquired', esc(day(got.t)) + (got.tx ? ` · ` + addr('tx', got.tx) : '')) : ''}${via ? row(got.via && got.via !== 'keeper' ? 'Proposal' : 'How', via) : ''}${row('Held by', ext('address', S.vault.address, 'Vault'))}${c.kind ? row('Token', ext(c.kind, l.id, c.name + ' #' + l.id)) : ''}${row('Contract', addr('address', c.address))}</dl><div class="actions" style="margin-top:var(--space-6)">${prev ? `<a class="fwc-btn" href="#/c/${esc(c.key)}/${esc(prev.id)}" aria-label="Previous piece, ${esc(prev.id)}">← Piece ${esc(prev.id)}</a>` : ''}${next ? `<a class="fwc-btn" href="#/c/${esc(c.key)}/${esc(next.id)}" aria-label="Next piece, ${esc(next.id)}">Piece ${esc(next.id)} →</a>` : ''}</div></div></div>`;
+  }
+  function s02Stats() {
+    const t = M.totals(S);
+    return `<section class="band" style="border-top:0;padding-top:0"><div class="stats">${stat('Passes', String(S.vault.lots.length))}${stat('Refundable', M.fmtEth(t.locked), 'Ξ', 'Falls as the passes vest')}${stat('Fees earned', M.fmtEth(t.earned), 'Ξ')}${stat('Unclaimed', M.fmtEth(t.pending), 'Ξ')}</div></section>`;
+  }
+  function s02Keeper() {
+    const k = S.keeper;
+    const whyClaim = k.stopped ? 'Paused by the guardian.' : k.remainingClaims === 0n ? 'Permit spent.' : k.pendingFees === 0n ? 'Nothing to claim.' : esc(eth(k.pendingFees)) + ' to claim.';
+    const whyMint = k.stopped ? 'Paused by the guardian.' : k.remainingRemints === 0n ? 'Permit spent.' : k.untilNextPass > 0n ? 'Costs 1 Ξ. The vault needs ' + esc(eth(k.untilNextPass)) + ' more.' : 'Costs 1 Ξ from the vault.';
+    return `<section class="band"><header><h2 class="d-md">Keeper</h2></header><div class="keeper"><div class="card"><span class="fwc-label">Claim fees</span><p>${whyClaim}</p><button class="fwc-btn" data-act="claim" ${k.canClaim ? '' : 'disabled'}>Claim</button><span class="fwc-field-note">${esc(k.remainingClaims.toLocaleString('en-US'))} left</span></div><div class="card"><span class="fwc-label">Remint a pass</span><p>${whyMint}</p><button class="fwc-btn" data-act="remint" ${k.canRemint ? '' : 'disabled'}>Remint</button><span class="fwc-field-note">${esc(k.remainingRemints.toString())} left. Minting has closed, so this may fail.</span></div></div></section>`;
+  }
+
+  function quoteBuy() {
+    const v = M.parseUnits(UI.pay);
+    if (!v) return { html: `<p class="fwc-field-note">1 Ξ = ${esc(M.fmtShares(S.sale.rate * M.E18))} shares at the sale. The pool is used when it pays more.</p>`, ok: false };
+    const q = M.bestBuy(v, S), other = q.route === 'mint' ? q.pool : q.mint;
+    const short = ME && ME.eth < v;
+    return { ok: !short && q.out > 0n, q, v, html: `<div class="quote"><p>You receive <b>${esc(M.fmtUnits(q.out, 18, 0))}</b> shares from the ${q.route === 'mint' ? 'sale' : 'pool'}.</p><p class="fwc-field-note">${esc(M.pct(q.out, S.supply + (q.route === 'mint' ? q.out : 0n), 2))}% of all shares.${other > 0n ? ' The ' + (q.route === 'mint' ? 'pool' : 'sale') + ' would give ' + esc(M.fmtUnits(other, 18, 0)) + '.' : ''}</p>${short ? '<p class="fwc-field-note" style="color:var(--danger)">This wallet holds ' + esc(eth(ME.eth)) + '.</p>' : ''}</div>` };
+  }
+  function quoteSell() {
+    const v = M.parseUnits(UI.sell);
+    if (!v) return { html: '<p class="fwc-field-note">Sells go through the pool.</p>', ok: false };
+    const out = M.sellOut(v, S), imp = M.impact(v, out, S.pool.shares, S.pool.eth), short = ME && ME.shares < v;
+    return { ok: !short && out > 0n, v, out, html: `<div class="quote"><p>You receive about <b>${esc(M.fmtEth(out, 6))}</b> Ξ.</p><p class="fwc-field-note">Price impact ${imp.toFixed(1)}%. Fails below ${esc(M.fmtEth(M.floorBy(out, 300), 6))} Ξ.</p>${short ? '<p class="fwc-field-note" style="color:var(--danger)">This wallet holds ' + esc(M.fmtShares(ME.shares)) + ' shares.</p>' : ''}</div>` };
+  }
+  /* The tokens a ragequit can claim: the ones the page lists, and one the visitor added by address. */
+  const quitToks = () => (S.tokens || []).concat(UI.extra || []);
+  /* What a ragequit of `v` shares would claim: every token, or only the ones the visitor left ticked. */
+  const quitKey = t => t ? t.address.toLowerCase() : '';
+  const quitOf = (v, ticked) => M.quit(v, S.supply, S.daoEth, quitToks().filter(t => !ticked || !UI.skip[quitKey(t)]), A);
+  /* What a ragequit of the typed shares pays: the DAO's ETH and each token it holds, in proportion,
+     each token with a box that leaves it out. */
+  function quoteQuit() {
+    const v = M.parseUnits(UI.quit), bad = '<p class="fwc-field-note" style="color:var(--danger)">';
+    const none = UI.tok.trim() && !UI.extra ? bad + 'The DAO holds none of the token you added, or it has not answered yet.</p>' : '';
+    if (!v || S.supply === 0n) return none;
+    if (ME && v > ME.shares) return bad + 'This wallet does not hold that many shares.</p>';
+    const pick = p => `<label class="fwc-field-note" style="display:block"><input type="checkbox" data-act="qtok" data-k="${esc(quitKey(p[0]))}"${p[0] ? '' : ' disabled'}${UI.skip[quitKey(p[0])] ? '' : ' checked'}> ${esc(p[0] ? M.fmtUnits(p[1], p[0].dec, 6) + ' ' + (p[0].sym || M.short(p[0].address)) : eth(p[1], 6))}</label>`;
+    return none + '<p class="fwc-field-note">You receive about this. An unticked token stays with the DAO.</p>' + quitOf(v).pays.filter(p => !p[0] || p[1] > 0n).map(pick).join('') + (quitOf(v, 1).pays.some(p => p[1] > 0n) ? '<p class="fwc-field-note">This cannot be undone.</p>' : bad + 'This would burn the shares and pay nothing.</p>');
+  }
+  function tradeBody() {
+    if (UI.tab === 'buy') {
+      const q = quoteBuy();
+      return `${field('pay', 'You pay', 'Ξ', UI.pay, '0.25')}<div class="fwc-chips">${['0.05', '0.1', '0.25', '1'].map(v => `<button class="fwc-chip" data-act="fill" data-k="pay" data-v="${esc(v)}">${esc(v)}</button>`).join('')}</div><div id="q">${q.html}</div><p class="fwc-field-note">Shares make you a member with a vote. They are not a deposit: ETH paid to the sale goes to the vault to acquire pieces. There is no immediate exit. Shares can be sold to the pool for what it will pay, and anything more takes a vote. <a class="fwc-link" href="#/about">How funds leave</a></p><button class="fwc-btn fwc-btn-dot fwc-btn-lg" data-act="buy">${ME ? 'Purchase shares' : 'Connect to buy'}</button>`;
+    }
+    if (UI.tab === 'sell') {
+      const q = quoteSell();
+      return `${field('sell', 'You sell', 'SHARES', UI.sell, '10000')}${ME ? `<div class="fwc-chips">${[25, 50, 100].map(v => `<button class="fwc-chip" data-act="fill" data-k="sell" data-v="${esc(M.fmtUnits(ME.shares * BigInt(v) / 100n, 18, 4).replace(/,/g, ''))}">${esc(v)}%</button>`).join('')}</div>` : ''}<div id="q">${q.html}</div><button class="fwc-btn fwc-btn-primary fwc-btn-lg" data-act="sell">${ME ? 'Sell shares' : 'Connect to sell'}</button>`;
+    }
+    const held = M.quit(1n, 1n, 0n, S.tokens || [], A).pays.slice(1);
+    return `<p>Burns shares for a pro-rata cut of what the DAO itself holds: its ETH and each token listed here. The vault is not included. <a class="fwc-link" href="#/about">About</a></p><dl class="rows">${row('DAO treasury', esc(eth(S.daoEth)))}${held.map(h => row(h[0].sym || M.short(h[0].address), esc(M.fmtUnits(h[1], h[0].dec, 4)))).join('')}${row('Ragequit', S.gov.ragequittable ? 'on' : 'off')}</dl>${field('quit', 'Shares to burn', 'SHARES', UI.quit, '10000')}<label class="fwc-field wide"><span class="fwc-label">Another token</span><span class="fwc-field-box"><input id="tok" data-in="tok" autocomplete="off" spellcheck="false" placeholder="0x…" value="${esc(UI.tok)}"></span><span class="fwc-field-note">A token the DAO holds that is not listed above is left behind unless its address is added here.${esc(tokGap())}</span></label><div id="qq">${quoteQuit()}</div><button class="fwc-btn fwc-btn-lg" data-act="ragequit">Ragequit</button>`;
+  }
+  function coin() {
+    const s = S, mp = M.mintPrice(s), pp = M.poolPrice(s);
+    const mine = ME ? `<div class="card"><span class="fwc-label">Your position</span><dl class="rows">${row('Shares', esc(two(ME.shares)))}${row('Of all shares', esc(M.pct(ME.shares, s.supply, 2)) + '%')}${row('Votes', esc(M.fmtShares(ME.votes)))}${row('Wallet', esc(eth(ME.eth)))}</dl></div>` : '';
+    return `<div class="page-head"><span class="fwc-label">${esc(M.fmtShares(s.supply))} $${esc(s.dao.symbol)} shares · ${s.members.length} members</span><h1 class="d-lg">Shares</h1></div>
+<div class="trade"><div class="card"><div class="tabs" role="tablist">${[['buy', 'Buy'], ['sell', 'Sell'], ['quit', 'Ragequit']].map(([k, l]) => `<button role="tab" aria-selected="${UI.tab === k}" class="${UI.tab === k ? 'on' : ''}" data-act="tab" data-k="${esc(k)}">${esc(l)}</button>`).join('')}</div>${tradeBody()}</div>
+<div style="display:grid;gap:var(--space-8)"><div class="stats" style="grid-template-columns:repeat(2,minmax(0,1fr))">${stat('Sale price', M.fmtUnits(mp * 10n ** 6n, 18, 2), 'Ξ per 1M · ' + (s.sale.paused ? 'paused' : 'fixed'))}${stat('Pool price', M.fmtUnits(pp * 10n ** 6n, 18, 3), 'Ξ per 1M')}</div><dl class="rows">${row('ETH in the pool', esc(eth(s.pool.eth)))}${row('Shares outstanding', esc(M.fmtUnits(s.supply, 18, 0)))}${row('At the sale price', esc(eth(s.supply / s.sale.rate, 2)) + (s.ethUsd ? ' · ' + esc(M.fmtUsd(s.supply / s.sale.rate, s.ethUsd)) : ''))}${row('Ξ per 1M shares', esc(eth(M.totals(s).perMillion)))}${row('Share token', addr('token', s.dao.shares))}${row('Sale', addr('address', s.sale.address))}</dl>${mine}</div></div>
+${membersBand()}`;
+  }
+  /* The member list, by voting weight or by holding. By votes, a member who has delegated is drawn
+     under whoever casts their votes, and the bar splits own shares from delegated ones. */
+  function holders(list) {
+    const same = (a, b) => a.toLowerCase() === b.toLowerCase(), byVotes = UI.sort !== 'shares';
+    const gave = m => m.delegate && !same(m.delegate, m.account) && list.some(x => same(x.account, m.delegate));
+    const key = m => byVotes ? m.votes : m.shares;
+    const top = list.filter(m => !(byVotes && gave(m))).sort((a, b) => key(b) > key(a) ? 1 : key(b) < key(a) ? -1 : 0);
+    const max = top.reduce((a, m) => key(m) > a ? key(m) : a, 0n), w = v => max ? Number(v * 1000n / max) / 10 : 0;
+    const label = m => {
+      const known = KNOWN()[m.account.toLowerCase()], me = ME && same(ME.address, m.account);
+      return `${whoLink(m.account)}${known ? ` <span class="fwc-tag fwc-tag-quiet">${esc(known)}</span>` : ''}${me ? ' <span class="fwc-tag fwc-tag-solid">You</span>' : ''}`;
+    };
+    const trs = top.map(m => {
+      const me = ME && same(ME.address, m.account), from = byVotes ? list.filter(x => gave(x) && same(x.delegate, m.account)) : [], to = !byVotes && gave(m) ? [m.delegate] : [];
+      const own = byVotes ? (m.votes < m.shares ? m.votes : m.shares) : m.shares, extra = byVotes && m.votes > own ? m.votes - own : 0n;
+      const n = from.length + to.length, k = (byVotes ? 'd' : 's') + m.account.toLowerCase(), shown = n && UI.open[k];
+      const more = n ? `<button class="twist" data-act="open" data-id="${esc(k)}" aria-expanded="${!!shown}" aria-label="${shown ? 'Hide' : 'Show'} ${esc(n)} ${byVotes ? 'delegated to this member' : 'casting these votes'}"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>` : '';
+      const sub = (text, a, amount) => `<tr class="sub-row${me ? ' me' : ''}"><td><span class="sub">${text}</span> ${label(a)}</td><td class="hide-sm"></td><td class="n">${esc(M.fmtShares(amount))}</td><td class="n">${esc(M.pct(amount, S.supply))}%</td><td class="n hide-sm"></td></tr>`;
+      return `<tr class="${me ? 'me' : ''}${shown ? ' has-sub' : ''}"><td class="who">${more}${label(m)}</td><td class="hide-sm"><div class="meter"><i style="width:${esc(w(own))}%"></i>${extra ? `<i class="lent" style="width:${esc(w(extra))}%"></i>` : ''}</div></td><td class="n">${esc(M.fmtShares(key(m)))}</td><td class="n">${esc(M.pct(key(m), S.supply))}%</td><td class="n hide-sm">${esc(M.fmtShares(byVotes ? m.shares : m.votes))}</td></tr>`
+        + (shown ? from.map(x => sub('delegated by', x, x.shares)).join('') + to.map(a => sub('votes cast by', list.find(x => same(x.account, a)), m.shares)).join('') : '');
+    }).join('');
+    return `<div class="fwc-chips" style="margin-bottom:var(--space-4)">${[['votes', 'By votes'], ['shares', 'By shares']].map(([k, l]) => `<button class="fwc-chip" data-act="sort" data-k="${esc(k)}" aria-pressed="${byVotes === (k === 'votes')}" style="${byVotes === (k === 'votes') ? 'background:var(--ink);color:var(--ground);border-color:var(--ink)' : ''}">${esc(l)}</button>`).join('')}</div><table><thead><tr><th>Member</th><th class="hide-sm" style="width:30%"><span class="sr">Relative weight</span></th><th class="n">${byVotes ? 'Votes' : 'Shares'}</th><th class="n">Of all</th><th class="n hide-sm">${byVotes ? 'Shares' : 'Votes'}</th></tr></thead><tbody>${trs}</tbody></table>`;
+  }
+
+  function dao() {
+    const s = S, g = s.gov, all = [...s.proposals].reverse(), count = k => k === 'all' ? all.length : all.filter(p => M.bucket(p) === k).length;
+    const list = all.filter(p => UI.filter === 'all' || M.bucket(p) === UI.filter);
+    const tp = template();
+    const form = UI.form ? `<div class="card propose"><div class="pick"><span class="fwc-label">Template</span><div class="fwc-chips">${M.TEMPLATES.map(t => `<button class="fwc-chip" data-act="tpl" data-k="${esc(t.key)}" aria-pressed="${t.key === tp.key}" style="${t.key === tp.key ? 'background:var(--ink);color:var(--ground);border-color:var(--ink)' : ''}">${esc(t.label)}</button>`).join('')}</div></div><div class="fill"><span class="fwc-label">New proposal</span>${tp.fields.map(([l, ph], i) => `<label><span class="fwc-label">${esc(l)}</span><input class="plain" data-in="f${esc(i)}" placeholder="${esc(ph)}" value="${esc(UI['f' + i])}"></label>`).join('')}<label><span class="fwc-label">Description</span><textarea data-in="pd" placeholder="Optional. The call below is used when this is empty.">${esc(UI.pd)}</textarea></label><div><span class="fwc-label">What it does</span><div id="tp">${preview()}</div></div></div><div class="actions"><button class="fwc-btn fwc-btn-primary" data-act="propose">Submit</button><button class="fwc-btn" data-act="form">Cancel</button></div></div>` : '';
+    const span = v => v ? M.span(v).split(' ') : ['None', ''];
+    return `<div class="page-head"><span class="fwc-label">${s.proposals.length} proposals · ${s.messages.length} messages</span><h1 class="d-lg">Governance</h1></div>
+<section class="band" style="border-top:0;padding-top:0"><div class="stats">${stat('Quorum', String(g.quorumBps / 100), '%')}${stat('To propose', M.fmtShares(g.threshold), 'shares')}${stat('Voting', span(g.ttl)[0], span(g.ttl)[1])}${stat('Timelock', span(g.timelock)[0], span(g.timelock)[1])}</div></section>
+<section class="band"><header><h2 class="d-md">Discussion</h2></header><div class="talk"><div class="thread" tabindex="0">${[...s.messages].reverse().map(message).join('') || '<p class="fwc-muted">No messages.</p>'}</div><div class="card"><textarea data-in="chat" placeholder="${ME ? (ME.shares > 0n ? 'Message' : 'Members only') : 'Connect to post'}">${esc(UI.chat)}</textarea><div class="actions"><button class="fwc-btn fwc-btn-primary" data-act="chat">${ME ? 'Post' : 'Connect to post'}</button><span class="fwc-field-note">On-chain. Cannot be edited.</span></div></div></div></section>
+<section class="band"><header><h2 class="d-md">Proposals</h2><button class="fwc-btn" data-act="form">${UI.form ? 'Close' : 'New proposal'}</button></header>${form}<div class="fwc-chips" style="margin:var(--space-4) 0 var(--space-6)">${[['all', 'All'], ['open', 'Open'], ['ready', 'Ready'], ['closed', 'Closed']].map(([k, l]) => `<button class="fwc-chip" data-act="filter" data-k="${esc(k)}" aria-pressed="${UI.filter === k}" style="${UI.filter === k ? 'background:var(--ink);color:var(--ground);border-color:var(--ink)' : ''}">${esc(l)} ${esc(count(k))}</button>`).join('')}</div><div class="props">${list.map(p => proposal(p)).join('') || '<p class="fwc-muted">None.</p>'}</div></section>`;
+  }
+
+  /* Everything the DAO owns, by kind. The DAO contract is the treasury; the vault is the one other
+     contract that holds anything for it. */
+  function vault() {
+    const s = S, t = M.totals(s), k = s.keeper, list = cols(), lots = held().reduce((n, c) => n + c.lots.length, 0);
+    const amt = (v, dec) => esc(M.fmtUnits(v, dec, 4));
+    const fund = (name, sym, dec, d, v, link) => `<tr><td>${esc(name)}${link || ''}</td><td class="n">${amt(v, dec)} ${esc(sym)}</td><td class="n${d ? '' : ' fwc-muted'}">${amt(d, dec)}</td><td class="n">${amt(d + v, dec)}</td></tr>`;
+    const toks = (s.tokens || []).filter(x => x.dao + x.vault > 0n);
+    return `<div class="page-head"><span class="fwc-label">${esc(lots)} pieces · ${esc(eth(s.vault.eth + s.daoEth))}</span><h1 class="d-lg">Assets</h1></div>
+<section class="band" style="border-top:0;padding-top:0"><div class="stats">${stat('ETH held', M.fmtEth(s.vault.eth + s.daoEth), 'Ξ', s.ethUsd ? esc(M.fmtUsd(s.vault.eth + s.daoEth, s.ethUsd)) : '')}${stat('Pieces', String(lots), '', list.length + ' collections')}${stat('Tokens', String(1 + toks.length), '', 'With a balance')}</div></section>
+<section class="band"><header><h2 class="d-md">Funds</h2></header><table><thead><tr><th>Token</th><th class="n">Vault</th><th class="n">DAO treasury</th><th class="n">Total</th></tr></thead><tbody>${fund('Ether', 'Ξ', 18, s.daoEth, s.vault.eth)}${toks.map(x => fund(x.name, x.sym, x.dec, x.dao, x.vault, ' ' + addr('token', x.address))).join('')}</tbody></table><p class="fwc-field-note" style="margin-top:var(--space-4)">The vault holds the funds. The treasury is the DAO contract itself, which funds pass through on their way to the vault; anything still there is counted here. Tokens are found from the transfers that paid either, and listed while either holds some. One the page does not know by name is shown by its address.${esc(tokGap())}</p></section>
+<section class="band"><header><h2 class="d-md">Buying power</h2></header><div class="two"><div>${field('goal', 'Price of the next piece', 'Ξ', UI.goal, '1')}</div><div id="bp">${power()}</div></div></section>
+<section class="band"><header><h2 class="d-md">Collections</h2></header><table><thead><tr><th>Collection</th><th class="hide-sm">Contract</th><th class="n">Pieces</th></tr></thead><tbody>${list.map(c => `<tr><td><a class="fwc-link" href="#/c/${esc(c.key)}">${esc(c.name)}</a></td><td class="hide-sm">${addr('address', c.address)}</td><td class="n">${c.lots.length}</td></tr>`).join('')}</tbody></table></section>
+${list.map(c => ONLY[c.key] ? ONLY[c.key](c) : '').join('')}
+<section class="band"><header><h2 class="d-md">Contracts</h2></header><dl class="rows">${[['DAO', s.dao.address], ['Share token', s.dao.shares], ['Vault', s.vault.address], ['Sale', s.sale.address], ['Keeper', k.address], ['TokenWorks S02', A.pass], ['MiniChain', A.mini], ['Fee splitter', A.fees]].map(([n, a]) => row(n, addr('address', a))).join('')}</dl></section>`;
+  }
+
+  /* What the vault could pay for a piece at a typed price, and what it would take to close the gap. */
+  /* What is true of one collection and no other gets a section of its own on the Assets page,
+     keyed like `cols()`. Today that is S02: a pass holds ETH that burning it returns, and earns fees. */
+  const ONLY = {
+    s02(c) {
+      const s = S, t = M.totals(s);
+      return `<section class="band"><header><h2 class="d-md">${esc(c.name)}</h2>${more('#/c/' + esc(c.key), 'View all')}</header><div class="two"><p class="fwc-muted">Each pass holds ETH that burning the pass returns, and earns fees that anyone can claim to the vault. Neither is in the vault until that happens.</p><dl class="rows">${row('Passes held', esc(c.lots.length))}${row('Refundable', esc(eth(t.locked)))}${row('Fees earned', esc(eth(t.earned)))}${row('Fees unclaimed', esc(eth(t.pending)))}${row('If the passes were redeemed', esc(eth(s.vault.eth + t.locked + t.pending)) + ' in the vault')}</dl></div></section>`;
+    },
+  };
+  function power() {
+    const s = S, t = M.totals(s), goal = M.parseUnits(UI.goal) || 0n, have = s.vault.eth, short = goal > have ? goal - have : 0n;
+    if (!goal) return '<p class="fwc-field-note">Enter a price.</p>';
+    return `<div class="meter big"><i style="width:${esc(Math.min(100, Number(have * 1000n / goal) / 10))}%"></i></div><dl class="rows" style="margin-top:var(--space-4)">${row('In the vault', esc(eth(have)))}${row(short ? 'Short by' : 'Left over', esc(eth(short || have - goal)))}${short ? row('Shares sold to cover it', esc(M.fmtShares(short * s.sale.rate))) : ''}</dl>`;
+  }
+
+  /* ---- history -------------------------------------------------------------------------------- */
+  const title = id => { const p = S.proposals.find(x => x.id.toString() === String(id)), t = p ? M.plain(p.description).split('\n')[0] : ''; return t ? (t.length > 72 ? t.slice(0, 70) + '…' : t) : 'a proposal'; };
+  /* The last 90 days: saved logs up to the day the page was built, then whatever the adapter reports since. Newest first. */
+  function events() {
+    const last = Activity.t;
+    const since = S.events.length ? S.events : S.proposals.filter(p => p.createdAt > last).map(p => ({ t: p.createdAt, kind: 'opened', id: p.id.toString() }));
+    const out = [];
+    /* Several pieces received in one transaction read as one event. */
+    for (const e of Activity.concat(since).filter(e => e.t >= S.time - 7776000)) {
+      const prev = out[out.length - 1];
+      if (e.kind === 'acquired' && e.tx && prev && prev.kind === 'acquired' && prev.tx === e.tx && prev.coll === e.coll) prev.tokens.push(e.token);
+      else out.push(e.kind === 'acquired' ? Object.assign({}, e, { tokens: [e.token] }) : e);
+    }
+    return out.map((e, i) => [e, i]).sort((a, b) => b[0].t - a[0].t || b[1] - a[1]).map(x => x[0]);
+  }
+  const sh = w => esc(M.fmtShares(BigInt(w)));
+  function line(e) {
+    const p = e.id && S.proposals.find(x => x.id.toString() === e.id), c = e.coll && cols().find(x => x.key === e.coll);
+    switch (e.kind) {
+      case 'opened': return `${p ? whoLink(p.proposer) + ' opened' : 'Opened'}: ${esc(title(e.id))}`;
+      case 'voted': return `${whoLink(e.who)} voted ${['against', 'for', 'abstain'][e.s]} with ${sh(e.w)}: ${esc(title(e.id))}`;
+      case 'queued': return `Queued: ${esc(title(e.id))}`;
+      case 'executed': return `Executed: ${esc(title(e.id))}`;
+      case 'message': return S.messages.some(m => m.index === e.n) ? `${whoLink(e.who)} posted in the discussion` : '';
+      case 'acquired': return !c ? '' : e.tokens.length > 1 ? `Vault acquired ${e.tokens.length} <a class="fwc-link plain" href="#/c/${esc(c.key)}">${esc(c.name)}</a> pieces, #${esc(e.tokens[0])} to #${esc(e.tokens[e.tokens.length - 1])}` : `Vault acquired <a class="fwc-link plain" href="#/c/${esc(c.key)}/${esc(e.token)}">${esc(c.name)} #${esc(e.token)}</a>`;
+      case 'claimed': return `${whoLink(e.who)} claimed fees to the vault`;
+      case 'bought': return `${whoLink(e.who)} bought ${sh(e.w)} shares for ${esc(eth(BigInt(e.eth)))}`;
+      case 'sold': return `${whoLink(e.who)} sold ${sh(e.w)} shares for ${esc(eth(BigInt(e.eth), 6))}`;
+      case 'quit': return `${whoLink(e.who)} burned ${sh(e.w)} shares in a ragequit`;
+      case 'delegated': return `${whoLink(e.who)} delegated their votes to ${whoLink(e.to)}`;
+    }
+    return '';
+  }
+  function feed(list, limit) {
+    const evs = [];
+    for (const e of list) {
+      const html = line(e);
+      if (!html) continue;
+      evs.push(`<div class="ev"><time>${esc(day(e.t))}</time><span>${html}</span>${e.tx ? `<a class="fwc-link" href="https://etherscan.io/tx/${esc(e.tx)}" target="_blank" rel="noopener noreferrer" aria-label="Transaction">↗</a>` : '<span></span>'}</div>`);
+      if (limit && evs.length >= limit) break;
+    }
+    return evs.join('') || '<p class="fwc-muted">None.</p>';
+  }
+  const KINDS = [['all', 'All'], ['votes', 'Votes'], ['proposals', 'Proposals'], ['vault', 'Vault'], ['shares', 'Shares']];
+  const kindOf = e => e.kind === 'voted' ? 'votes' : ['opened', 'queued', 'executed'].includes(e.kind) ? 'proposals' : ['acquired', 'claimed'].includes(e.kind) ? 'vault' : ['bought', 'sold', 'quit', 'delegated'].includes(e.kind) ? 'shares' : 'other';
+  function activity() {
+    const all = events(), k = UI.kind || 'all', list = all.filter(e => k === 'all' || kindOf(e) === k);
+    return `<div class="page-head"><span class="fwc-label">${all.length} events · last 90 days</span><h1 class="d-lg">Activity</h1></div><div class="fwc-chips" style="margin-bottom:var(--space-6)">${KINDS.map(([x, l]) => `<button class="fwc-chip" data-act="kind" data-k="${esc(x)}" aria-pressed="${k === x}" style="${k === x ? 'background:var(--ink);color:var(--ground);border-color:var(--ink)' : ''}">${esc(l)}</button>`).join('')}</div>${GAP ? `<p class="fwc-field-note" style="margin-bottom:var(--space-6)">Activity after ${esc(day(Activity.t))} is read back to block ${esc(GAP.partial.toLocaleString('en-US'))} so far; anything between is not listed yet. <button class="textlink" data-act="older">Load older</button></p>` : ''}${feed(list)}<p class="fwc-field-note" style="margin-top:var(--space-6)">This list is the last 90 days. Proposals and messages keep their whole record on Govern.</p>`;
+  }
+  function member(account) {
+    const m = S.members.find(x => same(x.account, account));
+    if (!m) return coin();
+    const gave = m.delegate && !same(m.delegate, m.account), from = S.members.filter(x => !same(x.account, m.account) && same(x.delegate, m.account));
+    const acts = events().filter(e => same(e.who, m.account) || (e.kind === 'opened' && S.proposals.some(p => p.id.toString() === e.id && same(p.proposer, m.account))));
+    const votes = S.proposals.filter(p => p.voters.some(v => same(v.voter, m.account))).length, props = S.proposals.filter(p => same(p.proposer, m.account)).length;
+    return `<div class="page-head"><span class="fwc-label"><a href="#/shares">Members</a>${m.seat ? ' · seat ' + esc(m.seat) : ''}</span><h1 class="d-lg">${esc(m.name || M.short(m.account))}</h1><p>${addr('address', m.account)}</p></div>
+<section class="band" style="border-top:0;padding-top:0"><div class="stats">${stat('Votes', M.fmtShares(m.votes), '', esc(M.pct(m.votes, S.supply)) + '% of all')}${stat('Shares', M.fmtShares(m.shares), '', esc(M.pct(m.shares, S.supply)) + '% of all')}${stat('Proposals', String(props))}${stat('Votes cast', String(votes))}</div>${gave || from.length ? `<dl class="rows tight" style="margin-top:var(--space-8)">${gave ? row('Votes cast by', whoLink(m.delegate)) : ''}${from.map(x => row('Delegated by', whoLink(x.account) + ' · ' + esc(M.fmtShares(x.shares)))).join('')}</dl>` : ''}</section>
+<section class="band"><header><h2 class="d-md">Last 90 days</h2></header>${feed(acts)}</section>`;
+  }
+
+  function membersBand() {
+    const s = S, list = [...s.members].sort((a, b) => (b.shares > a.shares ? 1 : -1));
+    const del = ME ? `<div class="card" style="max-width:640px;margin-top:var(--space-8)"><span class="fwc-label">Delegate your votes</span><p>Cast by ${ME.delegate.toLowerCase() === ME.address.toLowerCase() ? 'you' : esc(who(ME.delegate))}.</p><input class="plain" data-in="del" placeholder="0x…" value="${esc(UI.del)}"><button class="fwc-btn" data-act="delegate" style="align-self:flex-start">Delegate</button></div>` : '';
+    return `<section class="band" id="members" style="margin-top:var(--space-12)"><header><h2 class="d-md">${s.members.length} members</h2></header>${holders(list)}${del}</section>`;
+  }
+
+  /* The page that says what FWC is and is not. Every figure is read, none typed, so the answer to
+     "what would I get back" moves with the chain. */
+  function about() {
+    const s = S, g = s.gov, t = M.totals(s), n = s.vault.lots.length, m = s.vault.minis.length;
+    const sample = 100000n * M.E18, out = M.sellOut(sample, s);
+    const span = v => v ? M.span(v).split(' ') : ['None', ''];
+    const mine = ME && ME.shares > 0n ? `<div class="card"><span class="fwc-label">Your ${esc(M.fmtShares(ME.shares))} shares</span><dl class="rows">${row('Of all shares', esc(M.pct(ME.shares, s.supply, 2)) + '%')}${row('Sold to the pool', 'about ' + esc(eth(M.sellOut(ME.shares, s))))}${row('Ragequit', esc(eth(s.supply > 0n ? s.daoEth * ME.shares / s.supply : 0n)))}${row('Share of the total, by vote only', esc(eth(t.backing * ME.shares / s.supply)))}</dl></div>` : '';
+    return `<div class="page-head"><span class="fwc-label">FWC Collector DAO</span><h1 class="d-lg">About</h1></div>
+<section class="band two" style="border-top:0;padding-top:0"><div><h2 class="d-md" style="margin-bottom:var(--space-4)">Origin &amp; Scope</h2><p>FWC was formed in February of 2026 to collect <a class="fwc-link" href="https://www.s02.works/" target="_blank" rel="noopener noreferrer">TokenWorks S02 ↗</a> passes, a FundingWorks campaign. Shares sold for 1.00 Ξ per million, and the vault minted passes with the raised funds. The original passes produced returns of ${esc(eth(t.claimed))}, which was used to purchase more passes. TokenWorks no longer pays out fees to S02 passes, however they continue to be honored by TokenWorks when other projects launch, including the ${esc(M.word(m).toLowerCase())} MiniChain ${m === 1 ? 'token' : 'tokens'} we hold now.</p><p style="margin-top:var(--space-4)">The DAO has organically expanded beyond FundingWorks S02, and seeks to continue acquiring pieces as a general purpose collector DAO.</p></div><div><h2 class="d-md" style="margin-bottom:var(--space-4)">Brand &amp; Code</h2><p>The branding used here is owned by FWC; any use of its marks or likeness should follow the branding guide. The source code behind this site is open-source under MIT license. Members of FWC are welcome to contribute ideas, fixes, and modifications.</p><ul class="links" style="margin-top:var(--space-4)"><li><a class="fwc-link" href="${esc(BRAND)}" target="_blank" rel="noopener noreferrer">Branding Guide, PDF ↗</a></li><li><a class="fwc-link" href="https://github.com/dnznlabs/fwc" target="_blank" rel="noopener noreferrer">Source on GitHub ↗</a></li></ul></div></section>
+<section class="band two"><div><h2 class="d-md" style="margin-bottom:var(--space-4)">Access &amp; Hosting</h2><p>This site is an alternative to the standard pages served by zFi from the DAO's original launch. It is not a replacement, but attempts to be as close to feature parity as possible. This site reads and writes the same contracts that zFi does with regard to the FWC token and its DAO, with the exception of the contract that serves this dapp on-chain.</p><p style="margin-top:var(--space-4)">If any issues are encountered with this site, such as a bad update, members can continue to use the zFi dapps.</p><ul class="links" style="margin-top:var(--space-4)"><li><a class="fwc-link" href="https://zfi.wei.is/coin/#${esc(A.dao)}" target="_blank" rel="noopener noreferrer">zFi Coin ↗</a></li><li><a class="fwc-link" href="https://zfi.wei.is/dao/#/dao/1/${esc(A.dao)}" target="_blank" rel="noopener noreferrer">zFi DAO ↗</a></li></ul></div><div><h2 class="d-md" style="margin-bottom:var(--space-4)">Gateways</h2><p>This site is an <a class="fwc-link" href="https://eip.tools/eip/8244" target="_blank" rel="noopener noreferrer">ERC-8244 ↗</a> contract-hosted dapp. There are no servers behind it, and it can be served directly from the contract by any web3:// capable browser or via the following gateways:</p><ul class="links" style="margin-top:var(--space-4)"><li>Src Co: <a class="fwc-link" href="https://fwc.wei.limo" target="_blank" rel="noopener noreferrer">fwc.wei.limo ↗</a></li><li>DNZN LABS: <a class="fwc-link" href="https://fwc.dnzn.dev" target="_blank" rel="noopener noreferrer">fwc.dnzn.dev ↗</a></li></ul></div></section>
+<section class="band"><header><h2 class="d-md">Who decides</h2></header><div class="stats">${stat('Quorum', String(g.quorumBps / 100), '%')}${stat('To propose', M.fmtShares(g.threshold), 'shares')}${stat('Voting', span(g.ttl)[0], span(g.ttl)[1])}${stat('Timelock', span(g.timelock)[0], span(g.timelock)[1])}</div><div class="steps" style="margin-top:var(--space-8)"><div class="card"><span class="fwc-label">Vault</span><p>No owner, no admin key. Only the DAO can move what it holds.</p></div><div class="card"><span class="fwc-label">Keeper</span><p>Can claim S02 fees into the vault and remint a pass. Anyone can trigger it.</p></div><div class="card"><span class="fwc-label">Guardian</span><p>A multisig with one single-use permit: redeem every pass and sweep the ETH to the DAO. The DAO can revoke it.</p></div></div></section>
+<section class="band" id="exit"><header><h2 class="d-md">How do I get my ETH back?</h2></header><p style="margin-bottom:var(--space-8)">Funds exiting the DAO are controlled by the DAO itself. They go in for the purpose of acquiring pieces to be held. What that means for the future of holders depends on the holders, decided by proposals and quorum vote. There are potentially three ways a member might recoup their funds, but a return&#32;is not guaranteed.</p><div class="steps"><div class="card"><span class="fwc-label">One</span><h3>Sell to the pool</h3><p>Shares trade against ETH in a public pool, at any time and without a vote.</p><p>The pool currently holds ${esc(eth(s.pool.eth))}. 100,000 shares would fetch about ${esc(M.fmtEth(out, 4))} Ξ.</p></div><div class="card"><span class="fwc-label">Two</span><h3>Ragequit</h3><p>Pays a pro-rata cut of what is held by the treasury contract. Funds held by the vault move to the treasury via a proposal and vote. The vault is not included when you ragequit.</p></div><div class="card"><span class="fwc-label">Three</span><h3>A vote</h3><p>Members submit a proposal, and vote to sell pieces from the collection, and sweep funds into the DAO. Without a vote to sell, there may be no exit.</p></div></div>
+<div class="two" style="margin-top:var(--space-8)"><div class="card"><span class="fwc-label">ETH held</span><dl class="rows">${row('Vault', esc(eth(s.vault.eth)))}${row('DAO treasury', esc(eth(s.daoEth)))}${row('Total', esc(eth(t.backing)))}${row('Per 1M shares', esc(eth(t.perMillion)))}</dl><p class="fwc-field-note">Pieces are not priced. ETH an S02 pass could refund is not held and is not counted.</p></div>${mine || `<div class="card"><span class="fwc-label">Your shares</span><p class="fwc-muted">Connect a wallet to see these figures for your shares.</p></div>`}</div></section>
+<section class="band"><header><h2 class="d-md">Contributors</h2></header><div class="steps who"><div class="card"><span class="fwc-label">Members</span><p>Funding and governance. ${S.members.length} members hold the shares and cast the votes.</p><p>The Discord is open to members with 10,000 shares, the same as it takes to open a proposal.</p><ul class="links"><li><a class="fwc-link" href="#/members">Members list</a></li><li><a class="fwc-link" href="${DISCORD}" target="_blank" rel="noopener noreferrer">Discord ↗</a></li></ul></div><div class="card"><span class="fwc-label">Src Co</span><p>Creator of FWC and author of its contracts.</p><ul class="links"><li>${whoLink('0x1C0Aa8cCD568d90d61659F060D1bFb1e6f855A20')}</li><li><a class="fwc-link" href="https://source.wei.domains/" target="_blank" rel="noopener noreferrer">source.wei.domains ↗</a></li></ul></div><div class="card"><span class="fwc-label">DNZN Labs</span><p>Site design and this ERC-8244 dapp.</p><ul class="links"><li>${whoLink('0x357836fFcB45307FA7ff2A574F505753c961902B')}</li><li><a class="fwc-link" href="https://dnzn.dev" target="_blank" rel="noopener noreferrer">dnzn.dev ↗</a></li></ul></div></div></section>`;
+  }
+
+  /* Where the page reads from, and what it keeps in this browser. */
+  function settings() {
+    const pref = store.get(K_READ) === 'endpoint' ? 'endpoint' : 'wallet', ownRpc = saved();
+    const opt = (k, label) => `<button class="fwc-chip" data-act="readpref" data-k="${esc(k)}" aria-pressed="${pref === k}">${esc(label)}</button>`;
+    const through = !VIA ? 'Nothing yet' : VIA.via === 'wallet' ? 'Your wallet' : host(VIA.at);
+    const gap = GAP ? Model.readSays({ partial: GAP.partial, wall: GAP.wall }).note : '';
+    return `<div class="page-head"><span class="fwc-label">This browser</span><h1 class="d-lg">Settings</h1></div>
+<section class="band two" style="border-top:0;padding-top:0"><div class="card"><span class="fwc-label">Read through</span><div class="fwc-chips" style="margin:var(--space-3) 0">${opt('wallet', 'Wallet first')}${opt('endpoint', 'Endpoint first')}</div><p class="fwc-field-note">A connected wallet on this chain answers first, then an endpoint. With no wallet connected an endpoint answers either way.</p>
+<label style="display:block;margin-top:var(--space-6)"><span class="fwc-label">Your own endpoint</span><input class="plain" style="margin-top:var(--space-2)" id="rpc" data-in="rpc" autocomplete="off" spellcheck="false" placeholder="https://" value="${esc(UI.rpc == null ? ownRpc || '' : UI.rpc)}"></label><p class="fwc-field-note">https, or http on this machine. While one is set, the page asks no public endpoint. It is kept in this browser only.</p><p style="margin-top:var(--space-4)"><button class="fwc-btn" data-act="rpcsave">Save</button> ${ownRpc ? '<button class="fwc-btn" data-act="rpcclear">Use the public endpoints</button>' : ''}</p></div>
+<div class="card"><span class="fwc-label">Now</span><dl class="rows">${row('Last read answered by', esc(through))}${row('As of block', S ? esc(S.block.toLocaleString('en-US')) : 'Nothing read')}${row('History carried in the page', 'to block ' + esc((Activity.block || 0).toLocaleString('en-US')))}${row('Read since', GAP ? esc(gap) : 'to block ' + esc(SEEN.toLocaleString('en-US')))}</dl><p style="margin-top:var(--space-4)"><button class="fwc-btn" data-act="refresh">Refresh</button></p>
+<span class="fwc-label" style="display:block;margin-top:var(--space-6)">Reads refused on this visit</span>${MISSED.length ? `<dl class="rows">${MISSED.slice(0, 12).map(m => row(new Date(m.at).toLocaleTimeString('en-GB') + ' · ' + m.who, esc(m.method + ' · ' + m.why))).join('')}</dl>` : '<p class="fwc-field-note">None. Every read was answered by the first source asked.</p>'}
+<span class="fwc-label" style="display:block;margin-top:var(--space-6)">Public endpoints</span><dl class="rows">${Chain.RPCS.map((u, i) => row(host(u), ownRpc || DEV_RPC ? 'not used' : i === GOOD ? 'asked first' : 'in reserve')).join('')}</dl></div></section>`;
+  }
+
+  const ROUTES = { '': ['home', () => home()], c: ['home', collection], shares: ['shares', coin], coin: ['shares', coin], govern: ['govern', dao], dao: ['govern', dao], assets: ['assets', vault], vault: ['assets', vault], settings: ['', settings], members: ['shares', coin], about: ['about', about], m: ['shares', member], activity: ['home', activity] };
+
+  /* The theme the visitor chose: light, dark, or whatever their system is set to right now. */
+  const MODES = ['light', 'dark', 'system'], SCHEME = matchMedia('(prefers-color-scheme: dark)');
+  let MODE = 'system';
+  const svg = d => `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">${d}</svg>`;
+  const ICON = {
+    light: svg('<rect x="2.5" y="2.5" width="11" height="11"/>'),
+    dark: svg('<rect x="2.5" y="2.5" width="11" height="11" fill="currentColor"/>'),
+    system: svg('<rect x="2.5" y="2.5" width="11" height="11"/><path d="M8 2.5h5.5v11H8Z" fill="currentColor" stroke="none"/>'),
+  };
+  function paint() {
+    document.documentElement.dataset.theme = (MODE === 'system' ? SCHEME.matches : MODE === 'dark') ? 'vault' : 'paper';
+    const b = $('theme-btn'), next = MODES[(MODES.indexOf(MODE) + 1) % MODES.length];
+    b.innerHTML = ICON[MODE];
+    b.title = 'Theme: ' + MODE + '. Switch to ' + next + '.';
+    b.setAttribute('aria-label', b.title);
+  }
+
+  /* ---- drawing -------------------------------------------------------------------------------- */
+  function draw() {
+    const [key, sub, sub2] = location.hash.replace(/^#\/?/, '').split(/[/?#]/);
+    const [name, view] = Object.hasOwn(ROUTES, key) ? ROUTES[key] : ROUTES[''];
+    document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === name));
+    if (!chain) return;
+    /* With nothing read yet, Settings still opens: it is where another endpoint is chosen. */
+    if (!S && key !== 'settings') { $('view').innerHTML = `<p class="page-head fwc-muted">${DOWN ? 'The chain could not be read. ' + esc(DOWN) + ' The page keeps trying. <button class="textlink" data-act="refresh">Try now</button> · <a class="fwc-link" href="#/settings">Settings</a>' : 'Reading the chain.'}</p>`; header(); return; }
+    $('view').innerHTML = view(sub, sub2);
+    header();
+  }
+  function header() {
+    $('who-btn').textContent = ME ? ((S && who(ME.address)) || M.short(ME.address)) : 'Connect';
+    const items = chain.menuRows();
+    $('who-menu').innerHTML = (items.some(r => r.kind === 'code') ? `<p>${items.some(r => r.kind === 'link') ? 'Open your wallet, or scan this from another device.' : 'Scan with the wallet on your phone.'}</p>` : '') + items.map(r => r.kind === 'note' || r.kind === 'said' ? `<p>${esc(r.text)}</p>` : r.kind === 'link' ? `<a href="${esc(r.href)}">${esc(r.text)}</a>` : r.kind === 'code' ? `<div class="qr">${qr(r.text)}</div>` : `<button data-act="${r.kind === 'pick' ? 'pick' : r.kind === 'phone' ? 'pair' : 'disconnect'}" data-k="${esc(r.id || '')}">${esc(r.text)}</button>`).join('') + (ME ? `<p class="nw">${esc(M.fmtShares(ME.shares))} shares · ${esc(eth(ME.eth))}</p>` : '') + '<a href="#/settings">Settings</a>';
+    /* What the figures on the page are true of, and who said so. */
+    const src = !VIA ? '' : VIA.via === 'wallet' ? 'your wallet' : host(VIA.at);
+    $('strip').innerHTML = (!S ? '' : `<span title="${src ? 'Read through ' + esc(src) : ''}">as of block ${esc(S.block.toLocaleString('en-US'))}${LIVE ? '' : DOWN ? ' · from your last visit, the chain could not be read' : ' · from your last visit, reading'}</span>`) + (LIVE && DOWN ? '<a class="fwc-link plain" href="#/settings" title="' + esc(DOWN) + '">refresh failed</a>' : MISSES ? '<a class="fwc-link plain" href="#/settings" title="' + esc(MISSED[0].who + ': ' + MISSED[0].why) + '">' + MISSES + (MISSES > 1 ? ' reads refused' : ' read refused') + '</a>' : '') + `<button class="textlink" data-act="refresh" aria-label="Refresh" title="Refresh"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2v3h-3"/></svg></button>`;
+    $('foot').innerHTML = `<p>FWC<span class="wide"> Collector DAO</span> · <a class="fwc-link fwc-data" href="https://github.com/dnznlabs/fwc/tree/${COMMIT}" target="_blank" rel="noopener noreferrer" title="The commit this page was built from">${COMMIT}</a></p><p><a class="dc" href="${DISCORD}" target="_blank" rel="noopener noreferrer" aria-label="Discord" title="Discord: members with 10,000 shares"><svg class="i-dc" viewBox="-0.2 0 24.6 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M20.3 4.4A19.8 19.8 0 0 0 15.4 2.9l-.6 1.2a18.3 18.3 0 0 0-5.5 0L8.7 2.9A19.7 19.7 0 0 0 3.7 4.400C.6 9.1-.3 13.600.1 18.1a19.9 19.9 0 0 0 6.1 3.1l1.3-2.1a12.9 12.9 0 0 1-2-1l.5-.4a14.2 14.2 0 0 0 12.1 0l.5.4c-.6.4-1.300.7-2 1l1.3 2.1a19.9 19.9 0 0 0 6.1-3.1c.5-5.2-.8-9.7-3.6-13.7ZM8 15.3c-1.2 0-2.2-1.1-2.2-2.400S6.8 10.5 8 10.500s2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Zm8 0c-1.2 0-2.2-1.1-2.2-2.400s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Z"/></svg></a><a class="dc" href="https://github.com/dnznlabs/fwc" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="Source on GitHub"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.600-4-1.600-.6-1.400-1.400-1.800-1.400-1.800-1-.7.1-.7.1-.7 1.200.1 1.800 1.200 1.800 1.200 1 1.800 2.800 1.300 3.500 1 .1-.8.4-1.300.8-1.600-2.700-.3-5.500-1.300-5.500-6 0-1.200.5-2.300 1.300-3.100-.2-.4-.6-1.600 0-3.200 0 0 1-.3 3.400 1.200a11.500 11.500 0 0 1 6 0c2.300-1.500 3.300-1.200 3.300-1.200.7 1.600.3 2.800.2 3.200.8.800 1.300 1.900 1.300 3.100 0 4.700-2.800 5.700-5.500 6 .4.400.8 1.100.8 2.200v3.300c0 .3.200.700.800.600A12 12 0 0 0 12 .3Z"/></svg></a> · <a class="fwc-link" href="https://eip.tools/eip/8244" target="_blank" rel="noopener noreferrer">ERC-8244 ↗</a></p>`;
+  }
+  let sayTimer = 0;
+  function say(text, hash, keep) {
+    const el = $('status');
+    clearTimeout(sayTimer);
+    if (!text) { el.hidden = true; return; }
+    const u = hash ? chain.link('tx', hash) : '';
+    el.innerHTML = `<span class="fwc-dot"></span><span>${esc(text)}${u ? ` <a href="${esc(u)}" target="_blank" rel="noopener noreferrer">View the transaction ↗</a>` : ''}</span>`;
+    el.hidden = false;
+    if (!keep) sayTimer = setTimeout(() => { el.hidden = true; }, 4000);
+  }
+
+  /* ---- state ---------------------------------------------------------------------------------- */
+  /* Only the newest ask may answer, and only for the account still connected: a slow read for the
+     account before a switch would otherwise be shown as this one's. A failed read is no account. */
+  let ASKED = 0;
+  async function me() {
+    const a = chain.acc(), n = ++ASKED;
+    let got = null;
+    try { got = a ? Object.assign({ address: a }, await chain.account(a, S ? S.proposals.filter(p => M.nextStep(p, S.gov) === 'vote').map(p => p.id) : [])) : null; }
+    catch (e) { if (n === ASKED) ME = null; throw e; }
+    if (n === ASKED && chain.acc() === a) ME = got;
+  }
+  /* An endpoint a block behind must not put the page back where it was. */
+  async function read() {
+    let s;
+    try { s = await chain.read(); } catch (e) { DOWN = Model.errText(e) || 'No endpoint answered.'; throw e; }
+    DOWN = '';
+    if (LIVE && s.block < S.block) return;
+    s.events = [];
+    store.set(K_STATE, Model.pack(s));
+    s.events = recent(); S = s; LIVE = true;
+  }
+  /* The first read is drawn before the account is asked about. */
+  async function reload() {
+    const first = !LIVE;
+    MISSES = 0;
+    try { await read(); } catch (e) { if (first) draw(); throw e; }
+    if (first) draw();
+    await me().catch(() => { ME = null; }); draw(); catchUp().catch(() => {}).then(header);
+  }
+  /* After the page is up: the logs since history.js, and the vault's pieces if those did not account
+     for all of them. Neither holds the page back, and a failure of either leaves it as it was. */
+  let CATCHING = false;
+  async function catchUp() {
+    if (CATCHING || !LIVE) return;
+    CATCHING = true;
+    try {
+      let redo = false;
+      /* A device that remembers more than the chain holds is remembering another chain. */
+      if (SEEN > S.block || TTOP > S.block) { SEEN = TTOP = Activity.block || 0; NEW = []; }
+      const top = GAP ? GAP.to : SEEN;
+      if (S.block > top) {
+        /* A read that failed outright is a read that got nowhere, and is said the same way. */
+        const to = S.block, r = await chain.since(top + 1, to).catch(e => ({ events: [], partial: to + 1, wall: { block: to + 1, why: Model.errText(e), kind: 'refusal' } }));
+        /* Above a gap, only a whole read is kept: the gap stays one stretch, which Load older walks down. */
+        if (GAP) { if (r.partial == null) { GAP.events = GAP.events.concat(r.events); GAP.to = to; redo = r.events.length > 0; } }
+        else { if (r.partial == null) { NEW = M.once(NEW.concat(r.events)); SEEN = to; } else GAP = Object.assign(r, { to }); redo = r.events.length > 0; }
+      }
+      if (S.block > TTOP) {
+        const to = S.block, r = await chain.paid(TTOP + 1, to).catch(() => ({ tokens: [], partial: to + 1 }));
+        const fresh = r.tokens.filter(a => !TOKS.includes(a));
+        if (fresh.length) { TOKS = TOKS.concat(fresh); store.set(K_TOKS, JSON.stringify(TOKS)); redo = true; }
+        if (r.partial != null) { TMISS = [TMISS ? TMISS[0] : TTOP + 1, r.partial - 1]; redo = true; }
+        TTOP = to;
+      }
+      if (!GAP && !TMISS) store.set(K_LOGS, JSON.stringify({ seen: Math.min(SEEN, S.block - 150), ttop: Math.min(TTOP, S.block - 150), events: NEW.filter(e => e.t <= S.time - 1800) }));
+      if (redo) await read();
+      if (S.vault.missing > 0 && !SCANNED) {
+        SCANNED = true;
+        store.set(K_HELD, JSON.stringify(await chain.scan()));
+        redo = true;
+        await read();
+      }
+      const a = document.activeElement;
+      if (redo || !(a && /INPUT|TEXTAREA/.test(a.tagName))) draw();
+    } finally { CATCHING = false; }
+  }
+  /* The stretch between history.js and what was read from the top, walked further down: 40 requests
+     a filter for each press. Whole, it joins what is known and the gap is gone. */
+  async function older() {
+    if (!GAP || GAP.partial <= SEEN + 1) return;
+    const r = await chain.since(SEEN + 1, GAP.partial - 1, 40), events = r.events.concat(GAP.events);
+    if (r.partial == null) { NEW = M.once(NEW.concat(events)); SEEN = GAP.to; GAP = null; }
+    else GAP = { events, partial: r.partial, wall: r.wall, to: GAP.to };
+    S.events = recent();
+  }
+  async function start() {
+    const o = { wallet: Wallet, authors: AUTHORS, chainId: CHAIN_ID, reader: pageRead, known, tokens: () => TOKS };
+    chain = Chain.createRpcChain(o);
+    /* What the last visit read is drawn at once, and the read below replaces it. A record this
+       build cannot draw is dropped. */
+    try { const s = Model.unpack(store.get(K_STATE)); if (s && typeof s.block === 'number') { s.events = recent(); S = s; draw(); } } catch (e) { S = null; }
+    let dev = false;
+    /*DEV*/
+    /* A dev build given `?rpc=<url>` reads that endpoint and nothing else, and with `&from=<address>`
+       sends from it too: anvil's accounts are unlocked, so the write path runs with no extension. */
+    const q = new URLSearchParams(location.search), url = q.get('rpc'), from = q.get('from');
+    if (url) {
+      DEV_RPC = url;
+      if (from) { await Wallet.adopt(endAt(url), from); dev = true; }
+    }
+    /*DEV*/
+    if (!dev) await Wallet.discover();
+    try { await reload(); } catch (e) {
+      if (!own()) throw e;
+      OWN_DOWN = true;
+      await reload();
+      say('Your own endpoint did not answer, so this visit reads the public ones. Settings has it.');
+    }
+  }
+  /* Message index → sender, for the messages that existed when this page was built. Senders are in
+     event logs, which public endpoints do not serve far back; history does not change, so it is
+     carried in history.js and anything newer is shown without a name. */
+  const AUTHORS = Activity.authors;
+
+  /** The one path every action takes: ask the wallet, wait for the block, read again, say so. */
+  async function run(fn, done) {
+    if (BUSY) return false;
+    if (!LIVE) { say('The chain has not been read yet. Try again in a moment.'); return false; }
+    if (!ME) { openMenu('who-menu'); return false; }
+    if (ME.address !== chain.acc()) { say('Failed: the wallet changed account. Try again.'); me().then(draw).catch(() => {}); return false; }
+    BUSY = true;
+    say('Confirm in your wallet.', '', true);
+    try {
+      const hash = await fn();
+      if (hash === null) return false;
+      say('Sent. Waiting for the block.', hash, true);
+      await chain.wait(hash);
+      /* The transaction is in a block whatever the next read does, so a failed read is not a failed send. */
+      try { await reload(); } catch (e) { /* the next refresh reads it */ }
+      say(done, hash);
+      return true;
+    } catch (e) { say(M.errText(e)); return false; }
+    finally { BUSY = false; }
+  }
+
+  const ACT = {
+    /* Says so on the button itself, as a tick for a moment. */
+    async copy(d, b) { let ok = true; try { await navigator.clipboard.writeText(d.v); } catch (e) { ok = false; } if (b) { b.classList.add(ok ? 'on' : 'bad'); b.title = ok ? 'Copied' : 'Not copied'; setTimeout(() => { b.classList.remove('on', 'bad'); b.title = 'Copy'; }, 1500); } },
+    theme() { MODE = MODES[(MODES.indexOf(MODE) + 1) % MODES.length]; store.set(K_THEME, MODE); paint(); },
+    menu(d) { openMenu(d.menu); },
+    async pick(d) { closeMenus(); try { await chain.pick(d.k); } catch (e) { say('Failed: ' + Model.errText(e)); } await me(); draw(); },
+    /* The menu stays open: the code to scan is drawn in it. */
+    async pair() { try { await chain.pair(); } catch (e) { say('Failed: the phone wallet relay could not be reached. ' + Model.errText(e)); } },
+    async disconnect() { closeMenus(); await chain.disconnect(); await me(); draw(); },
+    tab(d) { UI.tab = d.k; draw(); },
+    qtok(d) { UI.skip[d.k] = !UI.skip[d.k]; $('qq').innerHTML = quoteQuit(); },
+    filter(d) { UI.filter = d.k; draw(); },
+    sort(d) { UI.sort = d.k; draw(); },
+    kind(d) { UI.kind = d.k; draw(); },
+    tpl(d) { UI.tpl = d.k; UI.f0 = UI.f1 = UI.f2 = ''; draw(); },
+    open(d) { UI.open[d.id] = !UI.open[d.id]; draw(); },
+    confirm(d) { UI.confirm = d.id; draw(); },
+    form() { UI.form = !UI.form; draw(); },
+    fill(d) { UI[d.k] = d.v; draw(); },
+    buy() {
+      const q = quoteBuy();
+      if (ME && !q.ok) return say(M.parseUnits(UI.pay) ? 'Failed: this wallet cannot cover that amount.' : 'Enter an amount of ETH first.');
+      run(() => chain.buy({ eth: q.v, route: q.q.route, minOut: q.q.route === 'pool' ? M.poolFloor(q.q) : 0n }), ME && q.ok ? 'Done. You bought about ' + M.fmtUnits(q.q.out, 18, 0) + ' shares.' : '').then(ok => { if (ok) { UI.pay = ''; draw(); } });
+    },
+    sell() {
+      const q = quoteSell();
+      if (ME && !q.ok) return say(M.parseUnits(UI.sell) ? 'Failed: this wallet does not hold that many shares.' : 'Enter an amount of shares first.');
+      /* The pool pulls the shares, so it needs an allowance first: two transactions the first time. */
+      run(async () => {
+        if (ME.allowance < q.v) { say('First, allow the pool to take the shares.', '', true); await chain.wait(await chain.approveSell(q.v)); say('Now confirm the sale.', '', true); }
+        return chain.sell({ shares: q.v, minOut: M.floorBy(q.out, 300) });
+      }, 'Done. The shares are sold.').then(ok => { if (ok) { UI.sell = ''; draw(); } });
+    },
+    ragequit() {
+      const v = M.parseUnits(UI.quit);
+      if (!v) return say('Enter an amount of shares first.');
+      if (UI.tok.trim() && !UI.extra) return say('The DAO holds none of the token you added. Correct the address or clear the field.');
+      const q = quitOf(v, 1);
+      if (!q.pays.some(p => p[1] > 0n)) return say('That would burn the shares and pay nothing.');
+      run(() => chain.ragequit(v, q.list), 'Done. The shares are burned.');
+    },
+    vote(d) { run(() => chain.vote(BigInt(d.id), Number(d.s)), 'Done. Your vote is cast.'); },
+    queue(d) { run(() => chain.queue(BigInt(d.id)), 'Done. The proposal is queued.'); },
+    execute(d) { const p = S.proposals.find(x => x.id.toString() === d.id); UI.confirm = ''; run(() => chain.execute(p.call), 'Done. The proposal ran.'); },
+    chat() { const t = UI.chat.trim(); if (ME && !t) return say('Write something first.'); run(() => chain.chat(t), 'Done. Your message is on-chain.').then(ok => { if (ok) { UI.chat = ''; draw(); } }); },
+    propose() {
+      let c;
+      try { c = built(); } catch (e) { return say(e.message); }
+      const text = UI.pd.trim() || explain(c).map(l => l.text).join('. ');
+      const nonce = '0x' + [...crypto.getRandomValues(new Uint8Array(32))].map(b => b.toString(16).padStart(2, '0')).join('');
+      run(() => chain.propose({ op: c.op, to: c.to, value: c.value, data: c.data, nonce }, text), 'Done. The vote is open.').then(ok => { if (ok) { UI.form = false; UI.pd = UI.f0 = UI.f1 = UI.f2 = ''; UI.filter = 'all'; draw(); } });
+    },
+    async refresh() {
+      if (BUSY) return;
+      say('Reading the chain.', '', true);
+      try { SCANNED = false; MISSES = 0; await read(); await me().catch(() => { ME = null; }); draw(); await catchUp(); say('Read at block ' + S.block.toLocaleString('en-US') + '.'); }
+      catch (e) { draw(); say('Failed: the chain could not be read. ' + Model.errText(e)); }
+    },
+    async older() {
+      if (BUSY || CATCHING) return;
+      CATCHING = true;
+      say('Reading older activity.', '', true);
+      try { const was = GAP && GAP.partial; await older(); draw(); say(!GAP ? 'Activity is complete.' : GAP.partial < was ? 'Read back to block ' + GAP.partial.toLocaleString('en-US') + '.' : 'Nothing older could be read from this endpoint.'); }
+      catch (e) { say('Failed: older activity could not be read. ' + Model.errText(e)); }
+      finally { CATCHING = false; }
+    },
+    readpref(d) { store.set(K_READ, d.k === 'endpoint' ? 'endpoint' : ''); ACT.refresh(); },
+    rpcsave() {
+      const u = Model.endpoint(UI.rpc == null ? store.get(K_RPC) : UI.rpc);
+      if (!u) return say('Failed: that is not an endpoint this page can use. It takes https, or http on this machine.');
+      /* Asked before it is kept: an endpoint on another chain, or a dead one, would be every read. */
+      Model.rpcProvider(u, net).request({ method: 'eth_chainId', params: [] }).then(id => {
+        if (Number(id) !== CHAIN_ID) return say('Failed: that endpoint is on another chain.');
+        store.set(K_RPC, u); UI.rpc = null; OWN_DOWN = false; ACT.refresh();
+      }, () => say('Failed: that endpoint did not answer.'));
+    },
+    rpcclear() { store.set(K_RPC, ''); UI.rpc = null; OWN_DOWN = false; ACT.refresh(); },
+    claim() { run(() => chain.claimFees(), 'Done. The fees are in the vault.'); },
+    remint() { run(() => chain.remint(), 'Done. The vault acquired a pass.'); },
+    delegate() { const to = UI.del.trim(); if (!/^0x[0-9a-fA-F]{40}$/.test(to)) return say('Failed: that is not an address.'); run(() => chain.delegate(to), 'Done. Your votes are delegated.'); },
+  };
+  function closeMenus() { document.querySelectorAll('.menu').forEach(m => { m.hidden = true; }); }
+  function openMenu(id) { const m = $(id), was = m.hidden; closeMenus(); m.hidden = !was; }
+
+  async function boot() {
+    const t = store.get(K_THEME);
+    MODE = MODES.includes(t) ? t : 'system';
+    paint();
+    SCHEME.addEventListener('change', paint);
+    document.addEventListener('click', e => {
+      const b = e.target.closest('[data-act]');
+      /* A link in a menu goes where it points and shuts the menu behind it. */
+      if (!b) { if (!e.target.closest('.menu') || e.target.closest('.menu a')) closeMenus(); return; }
+      if (b.disabled) return;
+      ACT[b.dataset.act](b.dataset, b);
+    });
+    /* Typing redraws only the quote, never the field being typed in. */
+    document.addEventListener('input', e => {
+      const k = e.target.dataset && e.target.dataset.in;
+      if (!k) return;
+      UI[k] = e.target.value;
+      const q = $('q');
+      if (q && k === 'pay') q.innerHTML = quoteBuy().html;
+      if (q && k === 'sell') q.innerHTML = quoteSell().html;
+      if (k === 'tok') {
+        const a = UI.tok.trim();
+        UI.extra = null;
+        if (M.isAddr(a)) chain.holds(a).then(t => { if (UI.tok.trim() === a && t.dao > 0n) { UI.extra = t; if ($('qq')) $('qq').innerHTML = quoteQuit(); } }, () => {});
+      }
+      if ($('qq') && (k === 'quit' || k === 'tok')) $('qq').innerHTML = quoteQuit();
+      if ($('tp') && /^f\d$/.test(k)) $('tp').innerHTML = preview();
+      if ($('bp') && k === 'goal') $('bp').innerHTML = power();
+    });
+    addEventListener('hashchange', () => { draw(); const m = location.hash === '#/members' && document.getElementById('members'); m ? m.scrollIntoView() : scrollTo(0, 0); });
+    Wallet.init({ wc: WC44, store, chain: CHAIN_ID, projectId: '__WC_PROJECT_ID__', name: 'FWC', onAccount: () => { if (chain) me().then(draw).catch(() => {}); }, onChain: () => {} });
+    /* A phone leaves the page for the wallet app, and the answer arrives while it is away. */
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) Wallet.resume(); });
+    /* A read that failed leaves the page up, with what it has, and the refresh below asks again. */
+    await start().catch(() => draw());
+    /* A quiet refresh, skipped while someone is typing or a transaction is in flight. */
+    setInterval(() => { const a = document.activeElement; if (!BUSY && !(a && /INPUT|TEXTAREA/.test(a.tagName))) reload().catch(() => header()); }, 45000);
+  }
+  return { boot };
+})();
+App.boot().catch(e => { document.getElementById('view').innerHTML = '<p class="page-head">Failed: the page could not start. ' + Model.esc(e && e.message || e) + '</p>'; });
+</script>
+</body>
+</html>

@@ -1,0 +1,37 @@
+{
+  "_comment": [
+    "The endpoints tools/rpc-depth.mjs measures: the four in the page's table, Chain.RPCS in",
+    "app/src/chain.js, which test/chain.test.mjs names. Change the two together, and commit the",
+    "table the probe writes beside the commit that changes this file.",
+    "",
+    "Each entry is a URL, or an object: { url, role, chain }. `role` is free text for the table --",
+    "'doc' for the one the page's PUBLIC_RPC names is the useful convention. `chain` is advisory:",
+    "the probe files every endpoint under the chain its own eth_chainId answers, and reports a",
+    "disagreement rather than trusting this file.",
+    "",
+    "Three per chain, and not all from one operator: otherwise 'three endpoints' is one endpoint",
+    "measured three times."
+  ],
+  "endpoints": [
+    {
+      "url": "https://ethereum-rpc.publicnode.com",
+      "role": "doc",
+      "chain": 1
+    },
+    {
+      "url": "https://eth.drpc.org",
+      "role": "doc",
+      "chain": 1
+    },
+    {
+      "url": "https://1rpc.io/eth",
+      "role": "doc",
+      "chain": 1
+    },
+    {
+      "url": "https://rpc.mevblocker.io",
+      "role": "doc",
+      "chain": 1
+    }
+  ]
+}

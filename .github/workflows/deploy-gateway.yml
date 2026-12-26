@@ -1,0 +1,51 @@
+# Deploys this project's gateway by calling `dnznlabs/gw44`'s reusable workflow, which builds static
+# files that read this project's `App` from each configured chain in the visitor's own browser. The
+# guide is `docs/DEPLOY.md` in that repository, read at the pinned commit.
+#
+# The gateway is built from the published package at the version named below, by the workflow at
+# the commit named in `uses:`. `deploy/gw44.json` names the one contract it serves and
+# `deploy/chains.json` the public endpoints it reads through. After a change to either, or to the
+# version, run the build locally and paste its three lines into `expect:`:
+#
+#   npx @dnzn/gw44@<version> build --config deploy/gw44.json --chains deploy/chains.json --out tmp/site
+#
+# Dispatch only, from the default branch, and never on a push or a schedule: a deploy replaces the
+# site every check is measured against, so it is a decision rather than a consequence.
+name: deploy-gateway
+
+on:
+  workflow_dispatch:
+    inputs:
+      verify-only:
+        description: Build and check, deploy nothing. The way to exercise the whole path without replacing the live site.
+        type: boolean
+        # True, so a dispatch proves the path and deploying is a second, explicit choice.
+        default: true
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  # Not for the deploy: the called workflow lists this run's artifacts to wait for the one it just
+  # uploaded, and a called workflow's token is capped by this grant, so withholding it breaks the
+  # wait rather than the deploy.
+  actions: read
+
+# No `concurrency` here on purpose. The called workflow declares `group: pages` itself, which is what
+# serialises deploys; a caller that names the SAME group deadlocks the call and the run fails at
+# startup with zero jobs and no log to read. A caller that wants its own group must use a different
+# name.
+
+jobs:
+  deploy:
+    uses: dnznlabs/gw44/.github/workflows/deploy-pages.yml@636bdd76e6c373e778d505d4d784920938120040
+    with:
+      gw44-version: 0.4.0
+      config: deploy/gw44.json
+      chains: deploy/chains.json
+      verify-only: ${{ inputs.verify-only }}
+      # The build's own lines. Any difference fails the run before anything is deployed.
+      expect: |
+        4b59b6b155b41006fac12eb0b7b00851efb0eb3abdc3906744b2abe2a0cb770d    11007  404.html
+        e8156a232467ca4d7228a366db91d47c3ca1fe8a04abc4d59ecb84f67eae55f9     8943  gw44-sw.js
+        4b59b6b155b41006fac12eb0b7b00851efb0eb3abdc3906744b2abe2a0cb770d    11007  index.html

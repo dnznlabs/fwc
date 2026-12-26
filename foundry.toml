@@ -1,0 +1,27 @@
+[profile.default]
+src = "src"
+out = "out"
+libs = ["lib"]
+script = "scripts/forge"
+solc = "0.8.38"
+# CI refuses a solc warning, and a pinned library's own deprecations are not this project's to
+# fix: without this the build fails on `Warning (8429)` from `lib/`.
+ignored_warnings_from = ["lib"]
+optimizer = true
+optimizer_runs = 1000
+via_ir = true
+evm_version = "cancun"
+
+# Read access, and only to the fixture directory: `test/helpers/BytecodeFixture.sol` reads a
+# bytecode fixture through `vm.readFile`, which forge refuses without a permission entry.
+[[profile.default.fs_permissions]]
+access = "read"
+path = "./test/fixtures/bytecode"
+
+[fmt]
+line_length = 120
+
+# Chunks.s.sol reads the built bundle from disk.
+[[profile.default.fs_permissions]]
+access = "read"
+path = "./app/dist"

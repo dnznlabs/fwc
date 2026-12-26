@@ -1,0 +1,25 @@
+.envrc.local
+.claude/settings.local.json
+CLAUDE.local.md
+.devbox/
+
+cache/
+out/
+# Dev-chain broadcast logs are throwaway; real-network ones are the deployment record.
+!/broadcast
+/broadcast/*/31337/
+/broadcast/**/dry-run/
+# forge keeps a dated copy of every run beside run-latest.json; the record is the latest.
+/broadcast/**/run-[0-9]*.json
+# Scratch the gates and the tools write: a log tee'd out of a run, a mutant.
+tmp/
+.env
+.env.*
+!.env.example
+
+# Built bundle: network-specific once addresses are substituted.
+app/dist/
+node_modules/
+
+# The document `make chain-doc` reads off the chain.
+app/chain/
