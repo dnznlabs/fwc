@@ -18,11 +18,9 @@ The dapp for FWC, a collector DAO, stored on Ethereum mainnet as one HTML docume
 
 ### M06 — Mainnet
 
-- Private vulnerability reporting switched on for the repository, which `SECURITY.md` points to.
 - A second, staging `App` and a `next` subname for it, if the gateway resolves one (Open questions, 1).
 - Both origins added to the Reown project's allowlist, and a phone wallet connected on each. The dev chain cannot show this: a phone wallet has no network 31337.
 - Claiming fees, from the keeper and by proposal, tried when fees are pending. The fork had none.
-- History rewritten to one commit, then a release from it, so the commit in the page's footer is one a reader can open; then the repository made public.
 
 ### M07 — Adoption
 
@@ -42,7 +40,7 @@ The dapp for FWC, a collector DAO, stored on Ethereum mainnet as one HTML docume
 7. **Owner is the deployer until the DAO adopts it** (M07).
 8. **Updates are chunks first, one call second.** The page served never moves until `setChunks`.
 9. **If the page breaks, the DAO is still reachable** through the zfi pages. That is the recovery path for a bad release.
-10. **Private until M06,** then public with a clean history. MIT, FWC DAO // fwc.wei.
+10. **Public,** MIT, FWC DAO // fwc.wei.
 11. **Planning is this file.**
 12. **The wallet library is trusted as tested in its own project.** wc44 is vendored as published and not re-tested here beyond a browser wallet on the fork.
 13. **Parity is judged by what members need,** not line by line against the zfi pages. What is found missing is added as it is asked for.
