@@ -174,8 +174,14 @@ jq -e --arg c "$CHAIN" '.dev == false and .chain == $c' app/dist/build.json >/de
 # ---- 3. the upload ----------------------------------------------------------------------------
 say "3/5 the upload"
 served() { node tools/chain-doc.mjs --app "$app" --rpc "$RPC" --chain "$CHAIN" --expect app/dist/index.html 2>&1 | mask; }
-if served >/dev/null; then
+# 3 is a page that was read and is another one. Anything else was no reading, and is not a reason
+# to pay for an upload.
+seen=0; said=$(served) || seen=$?
+if [ "$seen" = 0 ]; then
   echo "         App serves this page already: nothing to send"
+elif [ "$seen" != 3 ]; then
+  printf '%s\n' "$said" | tail -1
+  stop "the page App serves could not be read, so nothing was sent. Run this again"
 else
   n=$(cast call "$app" 'chunkCount()(uint256)' --rpc-url "$RPC")
   if [ "$n" = 0 ]; then echo "         App serves nothing yet"; else echo "         App serves another page, in $n chunks"; fi
@@ -185,7 +191,17 @@ fi
 
 # ---- 4. the chain, read back ------------------------------------------------------------------
 say "4/5 the chain, read back"
-served || stop "App does not serve the page this tree builds"
+# An endpoint can answer from a block or two back just after a send, so another page is read again.
+for wait in 0 5 10 20; do
+  sleep "$wait"; seen=0; said=$(served) || seen=$?
+  [ "$seen" = 3 ] || break
+done
+printf '%s\n' "$said"
+case "$seen" in
+  0) ;;
+  3) stop "App does not serve the page this tree builds";;
+  *) stop "the page could not be read back. What was sent stands: run this again, and it sends nothing if the page is there";;
+esac
 hold
 echo "         owner $(owner_of "$app") · not locked"
 

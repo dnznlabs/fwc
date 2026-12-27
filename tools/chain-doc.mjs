@@ -14,7 +14,7 @@
    neither, and its own `sha256` is that hash.
 
    `--expect <file>` makes it a comparison: the file's sha256 is printed beside the inflated one and
-   a difference exits 1. The two documents can span any number of chunks on either side -- what is
+   a difference exits 3. The two documents can span any number of chunks on either side -- what is
    compared is one inflated document against one file, not a chunk list.
 
    `--app` is required and has no default. This tool keeps no lookup of its own: reading a broadcast
@@ -26,7 +26,8 @@
    The output lives under `app/chain/`, not forge's `out/`: `forge build --force` and `forge clean`
    empty `out/`, so a build running beside a check would delete the document it is checking.
 
-   Every failure is one `chain-doc:` line and exit 1. A stack trace from this tool says where in
+   Every failure is one `chain-doc:` line. Exit 3 is a page that was read and is not the one
+   expected, or no page; exit 1 is anything else, an endpoint that did not answer among them. A stack trace from this tool says where in
    this file the chain disagreed with the tree, which is never the question being asked. */
 import { writeFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
@@ -41,9 +42,34 @@ const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i + 1] : d; };
 
 /* One exit path for every refusal, so no failure in this file arrives as a trace. */
-function die(msg) {
+function die(msg, code = 1) {
   console.error(`chain-doc: ${msg}`);
-  process.exit(1);
+  process.exit(code);
+}
+/* The page was read and is not the one expected, as against not read at all. */
+const DIFFERENT = 3;
+
+/* One JSON-RPC result, a hex string. Public endpoints refuse a call now and then with an error, an
+   empty body or no result, so each is tried again before it is reported, in the endpoint's words. */
+async function ask(method, params) {
+  let why;
+  for (const wait of [0, 1000, 2000, 4000]) {
+    if (wait) await new Promise(r => setTimeout(r, wait));
+    try {
+      const res = await fetch(rpc, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        signal: AbortSignal.timeout(30000),
+      });
+      const text = await res.text();
+      let body;
+      try { body = JSON.parse(text); } catch { why = `HTTP ${res.status}, not JSON`; continue; }
+      if (typeof body?.result === 'string' && /^0x[0-9a-f]*$/i.test(body.result)) return body.result;
+      why = body?.error ? String(body.error.message ?? JSON.stringify(body.error)) : `HTTP ${res.status} with no result`;
+    } catch (e) { why = e.cause?.code || e.message; }
+  }
+  die(`${rpc} did not answer ${method}: ${why}`);
 }
 
 const root = join(import.meta.dirname, '..');
@@ -81,28 +107,10 @@ if (expect) {
 
 /* The endpoint is asked which chain it is. `--chain` chose the address to read, and a fork of that
    chain holds the same address: the answer would be about the fork and would read as the chain's. */
-const idRes = await fetch(rpc, {
-  method: 'POST',
-  headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }),
-}).catch(e => die(`no RPC at ${rpc} (${e.message}); 'make serve' starts one`));
-const idBody = await idRes.json().catch(e => die(`${rpc} answered something that is not JSON (${e.message})`));
-if (idBody.error || String(Number(idBody.result)) !== String(chain)) {
-  die(`${rpc} is chain ${idBody.error ? '?' : Number(idBody.result)}, and --chain says ${chain}`);
-}
+const id = await ask('eth_chainId', []);
+if (String(Number(id)) !== String(chain)) die(`${rpc} is chain ${Number(id)}, and --chain says ${chain}`);
 
-const res = await fetch(rpc, {
-  method: 'POST',
-  headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({
-    jsonrpc: '2.0', id: 1, method: 'eth_call',
-    params: [{ to: app, data: HTML_SELECTOR }, 'latest'],
-  }),
-}).catch(e => die(`no RPC at ${rpc} (${e.message}); 'make serve' starts one`));
-
-const body = await res.json().catch(e => die(`${rpc} answered something that is not JSON (${e.message})`));
-if (body.error) die(`eth_call html() on ${app}: ${body.error.message}`);
-if (typeof body.result !== 'string') die(`${rpc} answered eth_call with no result`);
+const result = await ask('eth_call', [{ to: app, data: HTML_SELECTOR }, 'latest']);
 
 /* ABI head/tail for a single returned string: a 32-byte offset, then a 32-byte length at that
    offset, then the bytes, right-padded to a word. An address with no code returns 0x, which is not
@@ -114,7 +122,7 @@ if (typeof body.result !== 'string') die(`${rpc} answered eth_call with no resul
    `node:internal/buffer`, which is a stack trace about this file where the header of this one
    promises a single `chain-doc:` line. A malformed return is an answer about the chain and reads
    as one. */
-const raw = Buffer.from(body.result.slice(2), 'hex');
+const raw = Buffer.from(result.slice(2), 'hex');
 if (raw.length < 64) die(`html() on ${app} returned ${raw.length} bytes -- no App at that address on chain ${chain}`);
 function abiWord(at, what) {
   if (at < 0 || at + 32 > raw.length) {
@@ -131,7 +139,7 @@ const offset = abiWord(0, 'the string offset');
 const length = abiWord(offset, 'the string length');
 const doc = raw.subarray(offset + 32, offset + 32 + length);
 if (doc.length !== length) die(`truncated return: ${doc.length} of ${length} bytes`);
-if (!length) die(`html() on ${app} is empty -- 'make chunks' uploads the document`);
+if (!length) die(`html() on ${app} is empty -- 'make chunks' uploads the document`, DIFFERENT);
 
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, doc);
@@ -170,7 +178,7 @@ if (expect) {
   console.log(`expected bytes   ${want.length}`);
   console.log(`expected sha256  ${sha256(want)}`);
   if (!served.equals(want)) {
-    die(`the chain serves a different page from ${expect}: ${served.length} bytes on chain, ${want.length} built`);
+    die(`the chain serves a different page from ${expect}: ${served.length} bytes on chain, ${want.length} built`, DIFFERENT);
   }
   console.log(`chain-doc: the chain serves the page this tree builds (${servedWhat})`);
 }
