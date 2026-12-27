@@ -1,7 +1,7 @@
 {
   "chainId": 1,
-  "read": "2026-12-26",
-  "commit": "da619686d4f6ea341a9f5af060c2e2e7728835ea",
+  "read": "2026-12-27",
+  "commit": "2cd19870c4329c58309539f79f277e84457e9554",
   "compiler": "0.8.38",
   "rpc": "https://ethereum-rpc.publicnode.com",
   "contracts": {
