@@ -19,7 +19,7 @@ import Model from '../app/src/model.js';
 import * as WC44 from '../app/src/wc44/wc44.js';
 
 const SRC = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'app/src/wallet.js'), 'utf8');
-const COVERED = ['acc', 'adopt', 'chain', 'disconnect', 'discover', 'init', 'isPhone', 'menuRows', 'pair', 'provider',
+const COVERED = ['acc', 'adopt', 'chain', 'disconnect', 'discover', 'idle', 'init', 'isPhone', 'menuRows', 'pair', 'provider',
   'readChain', 'resume', 'send', 'usePick', 'wallets'];
 const ID = 'ab'.repeat(16), A = '0x' + 'a1'.repeat(20), B = '0x' + 'b2'.repeat(20);
 
@@ -333,4 +333,31 @@ test('resume shows a pairing a reload interrupted, and redraws', async () => {
   calls.length = 0;
   await Wallet.resume();
   assert.deepEqual([calls, Wallet.menuRows().map(r => r.kind)], [['account', 'chain'], ['phone']]);
+});
+
+test('idle: a wallet nobody connected answers a read on the page\'s chain, and hands over no account', async () => {
+  const a = wallet({ eth_call: '0xaa' }), { Wallet } = await fresh({ announce: [ann('io.a', 'A', a)] });
+  await Wallet.discover();
+  const list = Wallet.idle();
+  assert.equal(list.length, 1);
+  assert.equal(await list[0].request({ method: 'eth_call', params: [] }), '0xaa');
+  assert.deepEqual([a.asks, Wallet.acc()], [['eth_chainId', 'eth_call'], null]);
+});
+
+test('idle: a wallet on another chain is never asked the read', async () => {
+  const a = wallet({ eth_chainId: '0x2105', eth_call: '0xaa' }), { Wallet } = await fresh({ announce: [ann('io.a', 'A', a)] });
+  await Wallet.discover();
+  await assert.rejects(Wallet.idle()[0].request({ method: 'eth_call' }), /on chain 8453/);
+  assert.deepEqual(a.asks, ['eth_chainId']);
+});
+
+test('idle: nothing once a wallet is connected, and window.ethereum only when nothing announced', async () => {
+  const { Wallet } = await fresh({ announce: [ann('io.a', 'A'), ann('io.b', 'B')], ethereum: wallet() });
+  await Wallet.discover();
+  assert.equal(Wallet.idle().length, 2);
+  await Wallet.usePick('io.a');
+  assert.deepEqual(Wallet.idle(), []);
+  const only = await fresh({ ethereum: wallet({ eth_call: '0xbb' }) });
+  await only.Wallet.discover();
+  assert.equal(await only.Wallet.idle()[0].request({ method: 'eth_call' }), '0xbb');
 });

@@ -80,11 +80,19 @@ const App = (() => {
   const saved = () => Model.endpoint(store.get(K_RPC));
   const own = () => OWN_DOWN ? null : saved();
   const listed = () => DEV_RPC ? [DEV_RPC] : Chain.RPCS.map((u, i, l) => l[(GOOD + i) % l.length]);
-  const readOrder = () => Model.readOrder(store.get(K_READ) === 'endpoint' ? 'endpoint' : '', { wallet: !!Wallet.provider(CHAIN_ID), own: own(), list: listed() });
+  /* STUCK is set while a wallet nobody connected is what answers, because no endpoint did: the rest of
+     that refresh asks it first, and the next refresh tries the endpoints again. */
+  let STUCK = false;
+  const readOrder = idle => Model.readOrder(store.get(K_READ) === 'endpoint' ? 'endpoint' : '', { wallet: !!Wallet.provider(CHAIN_ID), own: own(), list: listed(), idle, stuck: STUCK });
+  const VIAS = { wallet: 'your wallet', idle: 'a wallet in this browser' };
+  const named = x => !x ? '' : VIAS[x.via] || host(x.at);
   const pageRead = Model.readThrough(
-    () => readOrder().map(x => x.via === 'wallet' ? Wallet.provider(CHAIN_ID) : endAt(x.at)).filter(Boolean),
-    i => { VIA = readOrder()[i] || null; const k = VIA && VIA.at ? Chain.RPCS.indexOf(VIA.at) : -1; if (k >= 0) GOOD = k; },
-    (i, e, method) => { const x = readOrder()[i]; MISSED.unshift({ at: Date.now(), who: !x ? '' : x.via === 'wallet' ? 'your wallet' : host(x.at), method: method || '', why: Model.errText(e) || 'no answer' }); MISSED.length = Math.min(MISSED.length, 30); MISSES++; });
+    () => {
+      const idle = Wallet.idle(), order = readOrder(idle.length);
+      return Object.assign(order.map(x => x.via === 'wallet' ? Wallet.provider(CHAIN_ID) : x.via === 'idle' ? idle[x.i] : endAt(x.at)), { order });
+    },
+    (i, l) => { VIA = l.order[i]; STUCK = VIA.via === 'idle'; const k = VIA.at ? Chain.RPCS.indexOf(VIA.at) : -1; if (k >= 0) GOOD = k; },
+    (i, e, method, l) => { MISSED.unshift({ at: Date.now(), who: named(l.order[i]), method: method || '', why: Model.errText(e) || 'no answer' }); MISSED.length = Math.min(MISSED.length, 30); MISSES++; });
   /* Every read a source refused on this visit, newest first, whether or not another answered it:
      Settings lists them. MISSES counts the ones since the last refresh began, for the status line. */
   const MISSED = [];
@@ -488,10 +496,10 @@ ${list.map(c => ONLY[c.key] ? ONLY[c.key](c) : '').join('')}
   function settings() {
     const pref = store.get(K_READ) === 'endpoint' ? 'endpoint' : 'wallet', ownRpc = saved();
     const opt = (k, label) => `<button class="fwc-chip" data-act="readpref" data-k="${esc(k)}" aria-pressed="${pref === k}">${esc(label)}</button>`;
-    const through = !VIA ? 'Nothing yet' : VIA.via === 'wallet' ? 'Your wallet' : host(VIA.at);
+    const through = named(VIA) || 'Nothing yet';
     const gap = GAP ? Model.readSays({ partial: GAP.partial, wall: GAP.wall }).note : '';
     return `<div class="page-head"><span class="fwc-label">This browser</span><h1 class="d-lg">Settings</h1></div>
-<section class="band two" style="border-top:0;padding-top:0"><div class="card"><span class="fwc-label">Read through</span><div class="fwc-chips" style="margin:var(--space-3) 0">${opt('wallet', 'Wallet first')}${opt('endpoint', 'Endpoint first')}</div><p class="fwc-field-note">A connected wallet on this chain answers first, then an endpoint. With no wallet connected an endpoint answers either way.</p>
+<section class="band two" style="border-top:0;padding-top:0"><div class="card"><span class="fwc-label">Read through</span><div class="fwc-chips" style="margin:var(--space-3) 0">${opt('wallet', 'Wallet first')}${opt('endpoint', 'Endpoint first')}</div><p class="fwc-field-note">A connected wallet on this chain answers first, then an endpoint. With no wallet connected an endpoint answers either way, and a wallet in this browser only if no public one can.</p>
 <label style="display:block;margin-top:var(--space-6)"><span class="fwc-label">Your own endpoint</span><input class="plain" style="margin-top:var(--space-2)" id="rpc" data-in="rpc" autocomplete="off" spellcheck="false" placeholder="https://" value="${esc(UI.rpc == null ? ownRpc || '' : UI.rpc)}"></label><p class="fwc-field-note">https, or http on this machine. While one is set, the page asks no public endpoint. It is kept in this browser only.</p><p style="margin-top:var(--space-4)"><button class="fwc-btn" data-act="rpcsave">Save</button> ${ownRpc ? '<button class="fwc-btn" data-act="rpcclear">Use the public endpoints</button>' : ''}</p></div>
 <div class="card"><span class="fwc-label">Now</span><dl class="rows">${row('Last read answered by', esc(through))}${row('As of block', S ? esc(S.block.toLocaleString('en-US')) : 'Nothing read')}${row('History carried in the page', 'to block ' + esc((Activity.block || 0).toLocaleString('en-US')))}${row('Read since', GAP ? esc(gap) : 'to block ' + esc(SEEN.toLocaleString('en-US')))}</dl><p style="margin-top:var(--space-4)"><button class="fwc-btn" data-act="refresh">Refresh</button></p>
 <span class="fwc-label" style="display:block;margin-top:var(--space-6)">Reads refused on this visit</span>${MISSED.length ? `<dl class="rows">${MISSED.slice(0, 12).map(m => row(new Date(m.at).toLocaleTimeString('en-GB') + ' · ' + m.who, esc(m.method + ' · ' + m.why))).join('')}</dl>` : '<p class="fwc-field-note">None. Every read was answered by the first source asked.</p>'}
@@ -525,7 +533,7 @@ ${list.map(c => ONLY[c.key] ? ONLY[c.key](c) : '').join('')}
     document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === name));
     if (!chain) return;
     /* With nothing read yet, Settings still opens: it is where another endpoint is chosen. */
-    if (!S && key !== 'settings') { $('view').innerHTML = `<p class="page-head fwc-muted">${DOWN ? 'The chain could not be read. ' + esc(DOWN) + ' The page keeps trying. <button class="textlink" data-act="refresh">Try now</button> · <a class="fwc-link" href="#/settings">Settings</a>' : 'Reading the chain.'}</p>`; header(); return; }
+    if (!S && key !== 'settings') { $('view').innerHTML = `<p class="page-head fwc-muted">${DOWN ? 'The chain could not be read. ' + esc(DOWN.replace(/\.$/, '')) + (Wallet.wallets().length && !Wallet.provider(CHAIN_ID) ? '. Connect your wallet to read through it. <button class="textlink" data-act="menu" data-menu="who-menu">Connect</button> ·' : '.') + ' <button class="textlink" data-act="refresh">Try again</button> · <a class="fwc-link" href="#/settings">Settings</a>' : 'Reading the chain.'}</p>`; header(); return; }
     $('view').innerHTML = view(sub, sub2);
     header();
   }
@@ -534,7 +542,7 @@ ${list.map(c => ONLY[c.key] ? ONLY[c.key](c) : '').join('')}
     const items = chain.menuRows();
     $('who-menu').innerHTML = (items.some(r => r.kind === 'code') ? `<p>${items.some(r => r.kind === 'link') ? 'Open your wallet, or scan this from another device.' : 'Scan with the wallet on your phone.'}</p>` : '') + items.map(r => r.kind === 'note' || r.kind === 'said' ? `<p>${esc(r.text)}</p>` : r.kind === 'link' ? `<a href="${esc(r.href)}">${esc(r.text)}</a>` : r.kind === 'code' ? `<div class="qr">${qr(r.text)}</div>` : `<button data-act="${r.kind === 'pick' ? 'pick' : r.kind === 'phone' ? 'pair' : 'disconnect'}" data-k="${esc(r.id || '')}">${esc(r.text)}</button>`).join('') + (ME ? `<p class="nw">${esc(M.fmtShares(ME.shares))} shares · ${esc(eth(ME.eth))}</p>` : '') + '<a href="#/settings">Settings</a>';
     /* What the figures on the page are true of, and who said so. */
-    const src = !VIA ? '' : VIA.via === 'wallet' ? 'your wallet' : host(VIA.at);
+    const src = named(VIA);
     $('strip').innerHTML = (!S ? '' : `<span title="${src ? 'Read through ' + esc(src) : ''}">as of block ${esc(S.block.toLocaleString('en-US'))}${LIVE ? '' : DOWN ? ' · from your last visit, the chain could not be read' : ' · from your last visit, reading'}</span>`) + (LIVE && DOWN ? '<a class="fwc-link plain" href="#/settings" title="' + esc(DOWN) + '">refresh failed</a>' : MISSES ? '<a class="fwc-link plain" href="#/settings" title="' + esc(MISSED[0].who + ': ' + MISSED[0].why) + '">' + MISSES + (MISSES > 1 ? ' reads refused' : ' read refused') + '</a>' : '') + `<button class="textlink" data-act="refresh" aria-label="Refresh" title="Refresh"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2v3h-3"/></svg></button>`;
     $('foot').innerHTML = `<p>FWC<span class="wide"> Collector DAO</span> · <a class="fwc-link fwc-data" href="https://github.com/dnznlabs/fwc/tree/${COMMIT}" target="_blank" rel="noopener noreferrer" title="The commit this page was built from">${COMMIT}</a></p><p><a class="dc" href="${DISCORD}" target="_blank" rel="noopener noreferrer" aria-label="Discord" title="Discord: members with 10,000 shares"><svg class="i-dc" viewBox="-0.2 0 24.6 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M20.3 4.4A19.8 19.8 0 0 0 15.4 2.9l-.6 1.2a18.3 18.3 0 0 0-5.5 0L8.7 2.9A19.7 19.7 0 0 0 3.7 4.400C.6 9.1-.3 13.600.1 18.1a19.9 19.9 0 0 0 6.1 3.1l1.3-2.1a12.9 12.9 0 0 1-2-1l.5-.4a14.2 14.2 0 0 0 12.1 0l.5.4c-.6.4-1.300.7-2 1l1.3 2.1a19.9 19.9 0 0 0 6.1-3.1c.5-5.2-.8-9.7-3.6-13.7ZM8 15.3c-1.2 0-2.2-1.1-2.2-2.400S6.8 10.5 8 10.500s2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Zm8 0c-1.2 0-2.2-1.1-2.2-2.400s1-2.4 2.2-2.4 2.2 1.1 2.2 2.4-1 2.4-2.2 2.4Z"/></svg></a><a class="dc" href="https://github.com/dnznlabs/fwc" target="_blank" rel="noopener noreferrer" aria-label="GitHub" title="Source on GitHub"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.600-4-1.600-.6-1.400-1.400-1.800-1.400-1.800-1-.7.1-.7.1-.7 1.200.1 1.800 1.200 1.800 1.200 1 1.800 2.800 1.300 3.500 1 .1-.8.4-1.300.8-1.600-2.700-.3-5.500-1.300-5.500-6 0-1.200.5-2.300 1.300-3.100-.2-.4-.6-1.600 0-3.200 0 0 1-.3 3.400 1.200a11.500 11.500 0 0 1 6 0c2.300-1.500 3.300-1.200 3.300-1.200.7 1.600.3 2.800.2 3.200.8.800 1.300 1.900 1.300 3.100 0 4.700-2.800 5.700-5.500 6 .4.400.8 1.100.8 2.200v3.300c0 .3.200.700.800.600A12 12 0 0 0 12 .3Z"/></svg></a> · <a class="fwc-link" href="https://eip.tools/eip/8244" target="_blank" rel="noopener noreferrer">ERC-8244 ↗</a></p>`;
   }
@@ -573,11 +581,14 @@ ${list.map(c => ONLY[c.key] ? ONLY[c.key](c) : '').join('')}
   /* The first read is drawn before the account is asked about. */
   async function reload() {
     const first = !LIVE;
-    MISSES = 0;
+    MISSES = 0; STUCK = false;
     try { await read(); } catch (e) { if (first) draw(); throw e; }
     if (first) draw();
     await me().catch(() => { ME = null; }); draw(); catchUp().catch(() => {}).then(header);
   }
+  /* A wallet connected after the chain could not be read is a new way to read it, so it is tried at once. */
+  let AGAIN = null;
+  const again = () => AGAIN || (AGAIN = reload().finally(() => { AGAIN = null; }));
   /* After the page is up: the logs since history.js, and the vault's pieces if those did not account
      for all of them. Neither holds the page back, and a failure of either leaves it as it was. */
   let CATCHING = false;
@@ -627,9 +638,9 @@ ${list.map(c => ONLY[c.key] ? ONLY[c.key](c) : '').join('')}
   async function start() {
     const o = { wallet: Wallet, authors: AUTHORS, chainId: CHAIN_ID, reader: pageRead, known, tokens: () => TOKS };
     chain = Chain.createRpcChain(o);
-    /* What the last visit read is drawn at once, and the read below replaces it. A record this
-       build cannot draw is dropped. */
-    try { const s = Model.unpack(store.get(K_STATE)); if (s && typeof s.block === 'number') { s.events = recent(); S = s; draw(); } } catch (e) { S = null; }
+    /* The page, and what the last visit read if this build can draw it, are up before anything is
+       asked of a wallet or the network. */
+    try { const s = Model.unpack(store.get(K_STATE)); if (s && typeof s.block === 'number') { s.events = recent(); S = s; } draw(); } catch (e) { S = null; draw(); }
     let dev = false;
     /*DEV*/
     /* A dev build given `?rpc=<url>` reads that endpoint and nothing else, and with `&from=<address>`
@@ -640,7 +651,8 @@ ${list.map(c => ONLY[c.key] ? ONLY[c.key](c) : '').join('')}
       if (from) { await Wallet.adopt(endAt(url), from); dev = true; }
     }
     /*DEV*/
-    if (!dev) await Wallet.discover();
+    /* A session on a phone is picked up over a relay, which may be blocked: the read does not wait for it. */
+    if (!dev) await Promise.race([Wallet.discover().catch(() => {}), new Promise(r => setTimeout(r, 2000))]);
     try { await reload(); } catch (e) {
       if (!own()) throw e;
       OWN_DOWN = true;
@@ -679,7 +691,7 @@ ${list.map(c => ONLY[c.key] ? ONLY[c.key](c) : '').join('')}
     async copy(d, b) { let ok = true; try { await navigator.clipboard.writeText(d.v); } catch (e) { ok = false; } if (b) { b.classList.add(ok ? 'on' : 'bad'); b.title = ok ? 'Copied' : 'Not copied'; setTimeout(() => { b.classList.remove('on', 'bad'); b.title = 'Copy'; }, 1500); } },
     theme() { MODE = MODES[(MODES.indexOf(MODE) + 1) % MODES.length]; store.set(K_THEME, MODE); paint(); },
     menu(d) { openMenu(d.menu); },
-    async pick(d) { closeMenus(); try { await chain.pick(d.k); } catch (e) { say('Failed: ' + Model.errText(e)); } await me(); draw(); },
+    async pick(d) { closeMenus(); try { await chain.pick(d.k); } catch (e) { say('Failed: ' + Model.errText(e)); } await me().catch(() => {}); draw(); },
     /* The menu stays open: the code to scan is drawn in it. */
     async pair() { try { await chain.pair(); } catch (e) { say('Failed: the phone wallet relay could not be reached. ' + Model.errText(e)); } },
     async disconnect() { closeMenus(); await chain.disconnect(); await me(); draw(); },
@@ -740,7 +752,7 @@ ${list.map(c => ONLY[c.key] ? ONLY[c.key](c) : '').join('')}
     async refresh() {
       if (BUSY) return;
       say('Reading the chain.', '', true);
-      try { SCANNED = false; MISSES = 0; await read(); await me().catch(() => { ME = null; }); draw(); await catchUp(); say('Read at block ' + S.block.toLocaleString('en-US') + '.'); }
+      try { SCANNED = STUCK = false; MISSES = 0; await read(); await me().catch(() => { ME = null; }); draw(); await catchUp(); say('Read at block ' + S.block.toLocaleString('en-US') + '.'); }
       catch (e) { draw(); say('Failed: the chain could not be read. ' + Model.errText(e)); }
     },
     async older() {
@@ -803,7 +815,7 @@ ${list.map(c => ONLY[c.key] ? ONLY[c.key](c) : '').join('')}
     document.addEventListener('keydown', e => { const b = e.target.closest('[data-hold]'); if (b && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); if (!e.repeat) hold(b); } });
     document.addEventListener('keyup', e => { if (e.key === 'Enter' || e.key === ' ') drop(); });
     addEventListener('hashchange', () => { ACK = 0; draw(); const m = location.hash === '#/members' && document.getElementById('members'); m ? m.scrollIntoView() : scrollTo(0, 0); });
-    Wallet.init({ wc: WC44, store, chain: CHAIN_ID, projectId: '__WC_PROJECT_ID__', name: 'FWC', onAccount: () => { ACK = 0; if (chain) me().then(draw).catch(() => {}); }, onChain: () => {} });
+    Wallet.init({ wc: WC44, store, chain: CHAIN_ID, projectId: '__WC_PROJECT_ID__', name: 'FWC', onAccount: () => { ACK = 0; if (chain) (DOWN && Wallet.provider(CHAIN_ID) ? again() : me().then(draw)).catch(() => {}); }, onChain: () => {} });
     /* A phone leaves the page for the wallet app, and the answer arrives while it is away. */
     document.addEventListener('visibilitychange', () => { if (!document.hidden) Wallet.resume(); });
     /* A read that failed leaves the page up, with what it has, and the refresh below asks again. */

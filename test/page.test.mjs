@@ -78,7 +78,10 @@ test('the wallet is asked to send a transaction and, just before it, its chain, 
      the project's decision (docs/ROADMAP.md) it asks a connected wallet on this chain first, so a
      read does reach the wallet -- through that one name, in the order `Model.readOrder` gives, and
      with an endpoint behind it. Nothing else may. */
-  const ON_WALLET = /\bW$/, ON_PAGE = /\b(pageRead\(\)|reader)$/, ON_ONEOFF = /\bModel\.rpcProvider\([^;]*\)$/, ON_HANDED = /\bprovider$/;
+  const ON_WALLET = /\bW$/, ON_PAGE = /\b(pageRead\(\)|reader)$/, ON_ONEOFF = /\bModel\.rpcProvider\([^;]*\)$/, ON_HANDED = /\bprovider$/, ON_IDLE = /\bidle$/;
+  /* `idle`, inside wallet.js, is a wallet nobody connected, read through when no endpoint answered. It
+     is handed `pageRead`'s own ask and its chain is asked first; test/wallet.test.mjs holds both. */
+  const WALLET_AT = DOC_CODE.indexOf('const Wallet = (() => {'), WALLET_END = DOC_CODE.indexOf('</script>', WALLET_AT);
   const MODEL_AT = DOC_CODE.indexOf('const Model = (() => {'), MODEL_END = DOC_CODE.indexOf('</script>', MODEL_AT);
   assert.ok(MODEL_AT >= 0 && MODEL_END > MODEL_AT, 'model.js is not where the inlined document should have it');
   const inModel = i => i > MODEL_AT && i < MODEL_END;
@@ -88,7 +91,7 @@ test('the wallet is asked to send a transaction and, just before it, its chain, 
   const calls = [];
   for (const s of sites) {
     const kind = ON_WALLET.test(s.before) ? 'wallet'
-      : ON_PAGE.test(s.before) || ON_ONEOFF.test(s.before) || (inModel(s.i) && ON_HANDED.test(s.before)) ? 'endpoint' : null;
+      : ON_PAGE.test(s.before) || ON_ONEOFF.test(s.before) || (inModel(s.i) && ON_HANDED.test(s.before)) || (s.i > WALLET_AT && s.i < WALLET_END && ON_IDLE.test(s.before)) ? 'endpoint' : null;
     assert.ok(kind, `.request( is called on something this test does not name: …${s.before.slice(-44)}.request(`);
     if (kind === 'wallet') calls.push(s);
   }

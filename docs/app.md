@@ -59,7 +59,9 @@ Every read is asked of one transport, `pageRead` in `index.html`, handed to `cha
 | Wallet first (the default) | The connected wallet, then an endpoint. |
 | Endpoint first | An endpoint, then the connected wallet. |
 
-- The wallet is asked only when it is connected and on the page's chain. With no wallet connected, an endpoint answers under either setting.
+- A connected wallet is asked only when it is on the page's chain. With no wallet connected, an endpoint answers under either setting.
+- With no wallet connected and no public endpoint answering, a wallet in this browser is asked without being connected (`Wallet.idle`), as the last resort. That is what loads the page in a browser that blocks a contract's page from the network and gives it only a wallet, as Freedom does. Each wallet is asked its chain before every read and skipped when it is on another, and each ask has a time limit. It hands over no account, and it is not used while the visitor has set an endpoint of their own.
+- The header, the navigation and what the last visit read are drawn before a wallet or the network is asked anything. If nothing answers, the page says why and offers Connect, where there is a browser wallet, and Try again. Connecting a browser wallet reads the chain again at once.
 - "An endpoint" is the visitor's own if they set one, and then the public endpoints are never asked. Otherwise it is the four in `Chain.RPCS`, which `test/chain.test.mjs` names, starting from the one that answered last.
 - A source that fails or takes over 12 seconds passes the read to the next (`Model.readThrough`). A contract's revert is an answer and is not asked of another source.
 - The visitor's own endpoint must be https, or http on their own machine, and carry no login (`Model.endpoint`). It is asked which chain it is before it is saved. If it does not answer when the page starts, that visit reads the public endpoints and says so.
@@ -143,8 +145,8 @@ A read that stops short is kept as far as it got, and Settings says where and wh
 |:--|--:|:--|
 | `ethereum-rpc.publicnode.com` | 1,000 | About the last 1,000 blocks; older is refused as an archive request. |
 | `eth.drpc.org` | 100 | 5,000,000 blocks. |
-| `1rpc.io/eth` | none (50 at most, and it refused 28 of 40 in a burst) | 50,000 blocks. |
-| `rpc.mevblocker.io` | 200 (10,000 on some attempts) | 1,000,000 blocks, with some requests unanswered in 20 seconds. |
+| `gateway.tenderly.co/public/mainnet` | 1,000 | 5,000,000 blocks; it refused 26 of 40 in a burst. |
+| `rpc.mevblocker.io` | 10,000 (200 on another day) | 5,000,000 blocks, with some requests unanswered in 20 seconds. |
 
 With 12 requests a filter, none of them covers more than a few hours reliably. A wallet's endpoint, or the visitor's own, usually serves 10,000 blocks a request, which is about 16 days in 12 requests. Nothing needs running between releases: `make history` is run when the page is released for another reason, which resets the gap, and until then a visitor sees the newest stretch at once and loads older on request.
 

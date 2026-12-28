@@ -36,7 +36,7 @@ const Chain = (() => {
     { sym: 'wstETH', name: 'Wrapped stETH', address: '0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0', dec: 18 },
     { sym: 'rETH', name: 'Rocket Pool ETH', address: '0xae78736Cd615f374D3085123A210448E74Fc6393', dec: 18 },
   ];
-  const RPCS = ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth', 'https://rpc.mevblocker.io'];
+  const RPCS = ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://gateway.tenderly.co/public/mainnet', 'https://rpc.mevblocker.io'];
 
   const META = '(string,string,string,address,address,address,address)';
   const GOV = '(uint96,uint96,uint96,uint64,uint64,uint16,bool,uint256,uint256,address)';

@@ -123,19 +123,22 @@ const Model = (() => {
   function readOrder(pref, has) {
     const w = has.wallet ? [{ via: 'wallet' }] : [];
     const e = (has.own ? [has.own] : has.list || []).map(at => ({ via: 'endpoint', at }));
+    const n = has.own ? [] : Array.from({ length: has.idle || 0 }, (x, i) => ({ via: 'idle', i }));
+    if (n.length) return has.stuck ? n.concat(e) : e.concat(n);
     return pref === 'wallet' ? w : pref === 'endpoint' ? e.concat(w) : w.concat(e);
   }
   /** One transport over `sources()`, which is asked again for every read: each provider in turn
-      until one answers, and `seen(i)` hears which. `failed(i, e, method)` hears each one that did not,
+      until one answers, and `seen(i, list)` hears which of that read's own list. `failed(i, e, method, list)` hears each one that did not,
       whether or not a later one answered. A contract's revert is an answer and is thrown
       as it came; any other failure passes the read on, and the last one is thrown. */
   function readThrough(sources, seen, failed) {
     return {
       request: async a => {
         let last = { message: 'there is nothing to read this chain through' }, i = 0;
-        for (const provider of sources()) {
-          try { const r = await provider.request(a); if (seen) seen(i); return r; }
-          catch (e) { if (revertData(e) || (e && e.code === 3) || /execution reverted/i.test(errText(e))) throw e; last = e; if (failed) failed(i, e, a && a.method); }
+        const list = sources();
+        for (const provider of list) {
+          try { const r = await provider.request(a); if (seen) seen(i, list); return r; }
+          catch (e) { if (revertData(e) || (e && e.code === 3) || /execution reverted/i.test(errText(e))) throw e; last = e; if (failed) failed(i, e, a && a.method, list); }
           i++;
         }
         throw last;

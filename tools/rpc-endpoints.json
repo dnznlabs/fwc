@@ -24,7 +24,7 @@
       "chain": 1
     },
     {
-      "url": "https://1rpc.io/eth",
+      "url": "https://gateway.tenderly.co/public/mainnet",
       "role": "doc",
       "chain": 1
     },

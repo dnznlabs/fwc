@@ -400,6 +400,14 @@ test('readOrder: the wallet only, the wallet first, an endpoint first, and a vis
   assert.deepEqual(Model.readOrder(null, { wallet: false, own: null }), []);
 });
 
+test('readOrder: a wallet nobody connected comes after the endpoints, first only while it is what answers', () => {
+  const list = ['https://a', 'https://b'], vias = (pref, has) => Model.readOrder(pref, has).map(x => x.at || x.via + x.i);
+  for (const pref of ['', 'endpoint']) assert.deepEqual(vias(pref, { wallet: false, own: null, list, idle: 2 }), ['https://a', 'https://b', 'idle0', 'idle1']);
+  assert.deepEqual(vias('', { wallet: false, own: null, list, idle: 1, stuck: true }), ['idle0', 'https://a', 'https://b']);
+  /* A visitor who named an endpoint chose who sees their reads. */
+  assert.deepEqual(vias('', { wallet: false, own: 'https://me', list, idle: 1 }), ['https://me']);
+});
+
 test('readThrough passes a failed read to the next source, and a revert to nobody', async () => {
   const asked = [], seen = [];
   const src = (name, f) => ({ request: async a => { asked.push(name); return f(a); } });

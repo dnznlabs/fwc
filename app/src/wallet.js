@@ -14,6 +14,9 @@ const Wallet = (() => {
   let W = null, PAIR = null, RELAY = false, WHY = '';
   let wc = null, store = null, ID = '', CHAIN = 0, NAME = '', K_WALLET = '';
   let onAccount = () => {}, onChain = () => {};
+  /* The browser's wallets as transports, by the name each announces: the library lists them without
+     one, and `idle` is the only thing that uses it. */
+  const FOUND = new Map();
 
   /** Hands over the library, the page's store, its chain, its Reown project ID and its two redraws:
       the header first, then whatever the page gates on the chain. Called once, before `discover`.
@@ -26,6 +29,7 @@ const Wallet = (() => {
     K_WALLET = Model.storeKey('wallet', o.chain);
     if (o.onAccount) onAccount = o.onAccount;
     if (o.onChain) onChain = o.onChain;
+    window.addEventListener('eip6963:announceProvider', e => { const d = e.detail || {}; if (d.info && d.provider && FOUND.size < 20 && !FOUND.has(d.info.rdns)) FOUND.set(d.info.rdns, d.provider); });
   }
   /* The library's wallet, made once. `source` replaces the browser's own wallets, for `adopt`. */
   const make = source => {
@@ -57,6 +61,22 @@ const Wallet = (() => {
       wallet on another chain is never asked, and neither is a phone wallet, where every ask is
       a request on the phone and the session holds no read method. */
   function provider(chainId) { const s = session(); return s && s.chain === Number(chainId) && W.via() !== 'relay' ? W : null; }
+
+  /** The browser's wallets as transports for reads with none connected, the page's last resort. A
+      wallet answers a read without being connected, and hands over no account. Each is asked its
+      chain before every read, since an unconnected one follows whatever network it was left on, and
+      each ask has a limit: a wallet that never answers must not hold the page. */
+  function idle() {
+    if (provider(CHAIN)) return [];
+    const soon = (p, ms) => Promise.race([p, new Promise((r, no) => setTimeout(no, ms, new Error('the wallet did not answer')))]);
+    return (FOUND.size ? [...FOUND.values()] : window.ethereum ? [window.ethereum] : []).map(idle => ({
+      request: async a => {
+        const id = Number(await soon(idle.request({ method: 'eth_chainId' }), 3000));
+        if (id !== CHAIN) throw new Error(`the wallet is on chain ${id}`);
+        return soon(idle.request(a), 12000);
+      },
+    }));
+  }
 
   /* ---- discovery --------------------------------------------------------------------------- */
   /* Starts the library and picks up what a reload interrupted: a session, or a pairing still on
@@ -160,7 +180,7 @@ const Wallet = (() => {
   }
 
   return {
-    init, acc, chain, wallets, provider, discover, resume,
+    init, acc, chain, wallets, provider, idle, discover, resume,
     /*DEV*/ adopt, /*DEV*/
     usePick, pair, disconnect, readChain, send, isPhone, menuRows,
   };

@@ -46,6 +46,6 @@ jobs:
       verify-only: ${{ inputs.verify-only }}
       # The build's own lines. Any difference fails the run before anything is deployed.
       expect: |
-        4b59b6b155b41006fac12eb0b7b00851efb0eb3abdc3906744b2abe2a0cb770d    11007  404.html
-        e8156a232467ca4d7228a366db91d47c3ca1fe8a04abc4d59ecb84f67eae55f9     8943  gw44-sw.js
-        4b59b6b155b41006fac12eb0b7b00851efb0eb3abdc3906744b2abe2a0cb770d    11007  index.html
+        4af80f9774e0aa5781b7b383e0f35fa9d973e4fcddf13a383a7fabba06a34059    11030  404.html
+        16926b03c631474825b2a2dfefe3e76c51919b3eb96b0cd76a77f68d191127bd     8966  gw44-sw.js
+        4af80f9774e0aa5781b7b383e0f35fa9d973e4fcddf13a383a7fabba06a34059    11030  index.html

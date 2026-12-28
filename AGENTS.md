@@ -175,7 +175,8 @@ vote, queue and execute. One HTML document stored on Ethereum mainnet (ERC-8244 
 
 - Reads go through `pageRead()` (`reader` in `chain.js`) and nothing else, logs through `Model.logs`,
   sends through `send` in `chain.js`. By default a connected browser wallet on the page's chain
-  answers reads first and the endpoints in `Chain.RPCS` are the fallback; a phone wallet is never
+  answers reads first and the endpoints in `Chain.RPCS` are the fallback; a wallet nobody
+  connected is the last resort, through `Wallet.idle`; a phone wallet is never
   asked for a read. Outside `pageRead` the page asks the wallet for `eth_sendTransaction`, and for
   `eth_chainId` just before it, and nothing else, and `test/page.test.mjs` holds that.
 - Every value from a provider, the chain or a host page reaches HTML through `esc` or `ext`; a

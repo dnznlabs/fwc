@@ -21,10 +21,10 @@ test('every address in the table is a checksummed address, and no two are the sa
   assert.equal(new Set(list.map(([, a]) => a.toLowerCase())).size, list.length);
 });
 
-test('the public endpoints are the four the page was designed with', () => {
+test('the public endpoints are the four that were measured', () => {
   /* Named, so the table is something somebody chose. docs/ROADMAP.md, M02, measures them and this
      list changes in the same change as the measurement. */
-  assert.deepEqual(Chain.RPCS, ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://1rpc.io/eth', 'https://rpc.mevblocker.io']);
+  assert.deepEqual(Chain.RPCS, ['https://ethereum-rpc.publicnode.com', 'https://eth.drpc.org', 'https://gateway.tenderly.co/public/mainnet', 'https://rpc.mevblocker.io']);
 });
 
 test('only an inline SVG ever becomes an image, whatever the token says', () => {
